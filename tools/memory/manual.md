@@ -6,7 +6,7 @@ the tool your session lists by its name, else as `bmo use bmo/<entry> --json '{.
 ## Naming a memory
 
 `memory` is a memory's id (all digits) or its key (the `slug` it was kept with). A key finds only an `active` or
-`pending` row, so a closed memory is named by its id.
+`pending` row; name a closed memory by its id.
 
 ## Entries
 
@@ -49,6 +49,7 @@ An answer with `isError: true` is a refusal; its text says why.
 | `no live memory has the key ...` | list with `bmo/memory_list` (`"all": true` for closed rows) and name it by its id |
 | `more than one live memory has the key ...` | name it by its id from `bmo/memory_list` |
 | `no memory with id ... was found` | list again and take the id from a line |
+| `the memory id "..." does not read` | the digits are too many for an id: take the id from a `bmo/memory_list` line |
 | `the brain holds more than one room subject ...` | name no `chat`, or tell the owner the room is kept twice |
 | `the brain answered 409 conflict: ...` | the row is not live or a holder keeps it: list again and act on the live version; never write over a holder's row |
 | `the brain answered 400 bad-request: ...` | fix what the sentence names |
