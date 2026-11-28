@@ -132,7 +132,7 @@ phase = "after-health"
 command = "bin/bmo-brain holder declare deploy/brain-holder.toml"
 
 # The memory tool placed in its folder's .placed/, the folder the tool host reads: the executable the
-# release's bin/ holds, its manifest and the schemas beside it.
+# release's bin/ holds, its manifest, the schemas and the manual beside it.
 [[deploy.step]]
 id = "place-memory-tool"
 phase = "before-flip"
@@ -140,7 +140,7 @@ command = '''
 set -eu
 rm -rf tools/memory/.placed
 mkdir -p tools/memory/.placed
-cp bin/memory-tool tools/memory/tool.toml tools/memory/*.json tools/memory/.placed/
+cp bin/memory-tool tools/memory/tool.toml tools/memory/*.json tools/memory/manual.md tools/memory/.placed/
 '''
 
 # The same set withdrawn from every agent's brain when the service is taken off this machine (the testbed's

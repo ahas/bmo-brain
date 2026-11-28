@@ -17,8 +17,9 @@ timeout = 60
 namespace = "bmo"
 name = "memory_list"
 title = "List room memories"
-description = "The memories of this turn's room, one line a row: active rows unless the call asks for every status, and any room by its chat id where the call names one."
+description = "List a room's memories, one line a row: active ones by default, or every status."
 input = "memory_list.json"
+manual = "manual.md"
 hints = { read_only = true }
 capabilities = ["room.tools"]
 unbounded = true
@@ -27,8 +28,9 @@ unbounded = true
 namespace = "bmo"
 name = "memory_add"
 title = "Keep a room memory"
-description = "Keep a promise, check, followup, situation or state about this turn's room and, where a person is named, that person."
+description = "Keep a promise, check, followup, situation or state about a room, and about a person if one is given."
 input = "memory_add.json"
+manual = "manual.md"
 hints = { idempotent = false }
 capabilities = ["room.tools"]
 unbounded = true
@@ -37,8 +39,9 @@ unbounded = true
 namespace = "bmo"
 name = "memory_update"
 title = "Update a memory"
-description = "Write a new version of a memory, its words replaced whole, naming it by its id or its key."
+description = "Write a new version of a memory, its text replaced whole, by its id or key."
 input = "memory_update.json"
+manual = "manual.md"
 hints = { idempotent = false }
 capabilities = ["room.tools"]
 unbounded = true
@@ -47,8 +50,9 @@ unbounded = true
 namespace = "bmo"
 name = "memory_done"
 title = "Finish a memory"
-description = "Mark a memory done, with the words it ended on where the call gives them."
+description = "Mark a memory done, optionally with the words it ended on."
 input = "memory_done.json"
+manual = "manual.md"
 hints = { idempotent = true }
 capabilities = ["room.tools"]
 unbounded = true
@@ -59,6 +63,7 @@ name = "memory_retire"
 title = "Retire a memory"
 description = "Mark a memory invalidated, keeping the reason it stopped holding."
 input = "memory_retire.json"
+manual = "manual.md"
 hints = { idempotent = true }
 capabilities = ["room.tools"]
 unbounded = true
@@ -69,6 +74,7 @@ name = "memory_revive"
 title = "Revive a memory"
 description = "Restore a closed memory as a new active version of its lineage."
 input = "memory_revive.json"
+manual = "manual.md"
 hints = { idempotent = false }
 capabilities = ["room.tools"]
 unbounded = true
@@ -79,6 +85,7 @@ name = "memory_candidate"
 title = "Mark a candidate"
 description = "Mark a memory pending, waiting for a person's approval, with the reason it is a candidate."
 input = "memory_candidate.json"
+manual = "manual.md"
 hints = { idempotent = true }
 capabilities = ["room.tools"]
 unbounded = true

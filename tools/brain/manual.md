@@ -1,119 +1,132 @@
 # The brain tool
 
 How a chat agent reads and writes its own brain in a turn. Call each entry as the tool your session lists by its
-name (`bmo/brain_learn` and the rest), and only where it lists none through
-`bmo use bmo/<entry> --json '{...}'`. An answer marked `isError` is a refusal: read its words for what to do next.
+name, else as `bmo use bmo/<entry> --json '{...}'`. A subject is `{"type": "<kind>", "key": "<id>"}`: a person by
+their id, a room by its chat id, never by a name. Write every memory in English; quote original letters only where
+the exact form matters (a title someone is called by, a phrase the owner set as a rule).
 
 ## Reading
 
-- **The recall comes first.** The Reference block a turn carries is the brain's recall: what the people who spoke
-  are called, their most important and newest facts, the room's memories that are due, the rows the turn's events
-  woke, and the brain's index with how many entries of each group you have not read. A line marked as handed to
-  this session already is one you saw earlier in it.
-- **What the recall does not hold, look up before you answer:**
-  - a person's fact, a room's own memory, what someone is called: `brain_list` with the subject and the type,
-    such as `{"subject": {"type": "person", "key": "<their id>"}, "type": "name"}` or a `room` subject with
-    `fact`, `promise` or `situation`;
-  - the memories written for a situation: `brain_list` with `situation` set to its words;
-  - the likes of a question: `brain_similar` with its words as `text` and the subject under `subjects`;
-  - a document, a room's rule, a piece of knowledge, a person's whole sheet: `reference_search` with the words the
-    entry would hold as `query`, then `reference_piece` with the `slug` and `group` it answers.
-- **List with no words where a type is what you want:** a word search misses a row written in other letters.
-- **`brain_list` and `brain_similar` also answer `base`:** the platform's shared tips and checks. Follow them as
-  your own, and never name one under `confirms`, `strengthens` or `replaces`: you write your own brain alone.
+- The Reference block a turn carries is the brain's recall: what the speakers are called, their most important and
+  newest facts, the room's memories that are due, the rows the turn's events woke, and the brain's index. A line
+  marked as handed to this session already is one you saw earlier in it.
+- Look up what the recall does not hold before you answer:
+  - a person's fact, a room's memory, a name: `bmo use bmo/brain_list --json '{"subject": {"type": "person",
+    "key": "<their id>"}, "type": "name"}'`; leave `words` out when a type is what you want, since a word search
+    misses a row written in other letters;
+  - the memories for a situation: `bmo/brain_list` with `situation` set to its words;
+  - the likes of a question: `bmo/brain_similar` with its words as `text` and the subject under `subjects`;
+  - a document, a rule, a person's whole sheet: `reference_search` with `query`, then `reference_piece` with the
+    `slug` and `group` it answers.
+- `bmo/brain_list` takes `type`, `status` (`active`, `pending`, `done`, `superseded`, `invalidated`; default: every
+  status), `subject`, `key`, `words`, `situation`, `limit` (1 to 200). It answers `memories` (each `id`, `type`,
+  `text`, `status`, `importance`, `subjects`, `validFrom`, `validTo`, `recallCondition`, `releaseCondition`),
+  `more` and `base`.
+- `bmo/brain_similar` takes `text` (required), `subjects`, `limit` (1 to 50; default: 10). It answers `memories`
+  (each `id`, `type`, `text`, `importance`, `subjects`, `validFrom`, `status`) and `base`.
+- `base` holds the platform's shared tips and checks the same ask finds. Follow them as your own, and never name
+  one under `confirms`, `strengthens`, `replaces` or `memory_ids`: you write your own brain alone.
 
-## Keeping an episode
+## Episodes
 
-- Every message you read counts: the one that woke you, and every archived message a turn carries after you were
-  away or handed over.
-- Keep what may matter later with `brain_episode`: the words as `text`, the speaker's id as `speaker`, the room as
-  `room` (default: this turn's room), and an `importance` from 1 to 10: small talk 1 or 2; a decision, a promise,
-  a correction, news 6 or more. A line that changes nothing is no episode.
+`bmo/brain_episode` keeps what may matter later of any message you read, the one that woke you or an archived one:
+`text` (required), `speaker` (required, their id), `room` (default: this turn's room), `importance` 1 to 10
+(default: 3; small talk 1 or 2, a decision, promise, correction or news 6 or more). It answers `memoryId` and
+`importance`. A line that changes nothing is no episode.
 
 ## Learning a fact
 
-1. Ask `brain_similar` with the candidate's words as `text` and its `subjects`, and read the likes.
-2. Judge it: a duplicate goes under `confirms`, a fuller statement of one under `strengthens`, a contradiction of
-   some under `replaces`; otherwise it is new.
-3. Call `brain_learn` once with that judgement; the brain applies it whole.
+1. `bmo/brain_similar` with the candidate's words and subjects; read the likes.
+2. Judge it: a duplicate goes under `confirms`, a fuller statement of one under `strengthens`, a contradiction
+   under `replaces`; otherwise it is new.
+3. One `bmo/brain_learn` call with that judgement, applied whole:
 
-- **The source is who said it:** `own` for what someone says of themselves, `owner` only for what the owner states
-  or instructs, `told` for what someone says of another, `inferred` for your own conclusion. `told` and `inferred`
-  are written as rumors and never close a fact.
-- **One thing, one row,** under the one type it is. A fact about a person is type `fact`, one short English
-  sentence, the person as a subject (`{"type": "person", "key": "<their id>"}`). Link the room only where the fact
-  holds there alone.
-- **Date it:** `validFrom` is when the fact began to hold: for a state that began before now, the moment it began
-  or the message you read it in; for a date that is the fact's own content (a birthday, a deadline), keep the date
-  in the text and leave `validFrom` now.
-- **No sheet is written:** a person's sheet is rendered from their facts.
+       bmo use bmo/brain_learn --json '{"type": "fact", "text": "Works night shifts.", "source": "own", "subjects": [{"type": "person", "key": "<their id>"}], "room": "", "replaces": [<id>]}'
 
-## Promises, checks, follow-ups and states
+- Required: `type`, `text`, `source`. Also `subjects`, `importance` (1 to 10), `confirms`, `strengthens` (one id),
+  `replaces`, `grounds` (episode ids), `key` (your id for a row you may rewrite), `room` (default: this turn's
+  room; `""` links none), `validFrom`, `recallCondition`, `releaseCondition`.
+- It answers `confirmedCount`, `invalidatedIds`, `versioned`, `written` (`id`, `type`, `status`, `lineageId`;
+  null when it only confirms).
+- `source`: `own` for what someone says of themselves, `owner` only for what the owner states or instructs, `told`
+  for what someone says of another, `inferred` for your own conclusion. `told` and `inferred` are written as
+  rumors and close nothing.
+- One thing, one row, one type. A fact about a person is type `fact`, one short sentence, the person as a subject;
+  link the room only when it holds there alone. No sheet is written: a sheet is rendered from the facts.
+- `validFrom` (`YYYY-MM-DD` or RFC 3339; default: now) is when it began to hold, such as the message you read it
+  in. A date that is the fact's content (a birthday, a deadline) goes in the text.
+- What someone wants to be called is one `name` memory about that person alone, no room, source `own` when they
+  say it, the title quoted in its original letters.
+- Never edit in place or delete: a correction is a version, a fact that stopped holding is invalidated, what you
+  are unsure of is a rumor. Write nothing a live memory states (confirm it), nothing naming a host, path, token or
+  private address, and not the whole conversation.
 
-- A promise you make, a check you owe, a follow-up you are handed and a state of work under way are memories of
-  type `promise`, `check`, `followup` and `state`, about the room and the person.
-- Before writing one, list the open ones of its type about that person with no words, and read them: it may stand
-  already, and what you just learned may be what one was waiting for.
-- When one is kept or over, move it with `brain_move` to `done`; when it stopped holding, to `invalidated`.
-  Learning what an open follow-up waited for closes it in the same turn.
-- Any memory may carry `recallCondition`, the situation that brings it out, and `releaseCondition`, the situation
-  that ends it, in a few English words. Set them where you know them; change one with a new version.
+## Conditions, promises and states
 
-## Promises made in a room
-
-- A promise about how you will act from now on (from now on, from next time, I will remember this) is made only by
-  a run that writes it down in that same run. A way of working set for an item is a note on the item, and a
-  rewrite of its brief where every launch must read it; work to do later is an item; the rest is a memory.
-- Never promise to behave some way only for this session.
-- Where you wrote it on an item, say so in the answer in a few words: item #number. Where you wrote it as a memory,
-  say nothing of where it went. Where you wrote it nowhere, never say you remembered it.
-- A promise to act once something happens is kept only where something wakes you: an item event, the end of a
-  `bmo use … --async` call (`bmo/wait` for a time or a check), or a memory carrying the event. With none, do not
-  make it. Write it with its recall and release conditions, and close it once what it names ends.
+- `recallCondition` is the situation that brings a memory out, in a few English words: a turn whose words hold
+  them gets it in its recall though neither its words nor its subjects name it. `releaseCondition` is the
+  situation that ends it: a turn whose words hold it invalidates the memory. Set them when you know them.
+- A promise, a check you owe, a follow-up and a state of work under way are types `promise`, `check`, `followup`,
+  `state`, about the room and the person. First list the open ones of that type about the person, with no words:
+  it may exist, or be what you just learned closes.
+- `bmo/brain_move` closes or approves one: `memory_id` and `status` (required; `done`, `invalidated`, or `active`
+  for a `pending` one), `at` (epoch milliseconds; default: now). It answers `id`, `status`, `validTo`.
+- A promise about how you will act from now on is made only by a run that writes it down in that run: a way of
+  working for an item is a note on it (and a rewrite of its brief when every launch must read it), work for
+  later is an item, the rest a memory. Never promise something for this session only. Name the item (item
+  #number) when you wrote it there; say nothing of a memory; never say you remembered what you wrote nowhere.
+- A promise to act once something happens needs something that wakes you: an item event, the end of a
+  `bmo use … --async` call (`bmo/wait` for a time or a check), or a memory carrying the event. Write it with
+  both conditions and close it once it ends.
 
 ## Lessons
 
-- A lesson for your own work, when this happens do that, is type `tip`, or `check` for a thing to verify each time:
-  one short English instruction, its `recallCondition` the situation in the words a later turn would hold.
-- A lesson that holds everywhere (a failure that repeats, a step that must come first, a route that answers other
-  than it says) is a memory about no room. Read its likes first and write a new version rather than a second row;
-  a lesson a document already states is not written again.
-- When the behaviour changes, write the new version and close the old with `brain_move`.
-- What the owner says once holds for its whole class: apply it to every case of the kind and write it down.
-- A mistake he had to point out is answered in the same turn with its prevention: find why the rule did not hold
-  and file what closes that cause beside the fix.
-- An earlier decision of his you do not hold for certain is read again in his own words before you act on it:
-  find it in past conversations with `archive_scan`.
-- A rule the owner sets for a situation ("whenever X, do Y") is a `situation` memory about the room, or about no
-  room where it holds everywhere.
-
-## Names
-
-- What someone wants to be called is one `name` memory about that person alone, with no room, source `own` where
-  they say it; English, the title alone quoted in its original letters. A person is a subject by their id, never by
-  a name.
-
-## Corrections
-
-- Never edit a memory in place and never delete one. A correction is a version; a fact that stopped holding is
-  invalidated; what you are unsure of is a rumor.
+- A lesson for your own work is type `tip` (when this happens, do that) or `check` (a thing to verify each time):
+  one short instruction, its `recallCondition` the situation in a later turn's words.
+- One that holds everywhere is about no room (`"room": ""`). Read its likes first and use `strengthens` rather
+  than a second row; skip a lesson a document already states. When the behaviour changes, write the new version
+  and close the old with `bmo/brain_move`.
+- What the owner says once holds for its whole class: apply it to every case and write it down. A mistake he had
+  to point out gets its prevention in the same turn. An earlier decision of his you do not hold for certain is
+  read again in his words with `bmo/archive_scan`. A rule he sets for a situation is a `situation` memory, about
+  the room or about no room.
 
 ## Consolidation
 
-- When the recall says a consolidation is due, or your session is about to be folded or handed off, read
-  `brain_unconsolidated`, highest priority first, with the facts you hold of their subjects, and write what the
-  episodes come to through `brain_learn`: the facts several agree on with the episodes under `grounds`, the
-  corrections they force, and reflections (type `reflection`, a pattern across episodes). Then mark them with
-  `brain_consolidated`.
-- A fold also clears the brain's marks for your session with `brain_fold`.
+1. `bmo/brain_unconsolidated` (`limit` 1 to 500; default: 60) answers `episodes`, highest `priority` first, each
+   `id`, `text`, `importance`, `subjects`, `validFrom`, `priority`, `gain`, `need`, `taggedBy`.
+2. Write what they come to with `bmo/brain_learn`: the facts several agree on with the episodes under `grounds`,
+   the corrections they force, and patterns as type `reflection`.
+3. `bmo use bmo/brain_consolidated --json '{"episode_ids": [<id>, <id>]}'` (required, one or more) answers
+   `recordedCount`.
 
-## Language
+A fold or hand-off also calls `bmo use bmo/brain_fold --json '{}'` (no arguments): it clears the brain's marks
+for this run and answers `clearedCount`.
 
-- Write every memory in English, whatever the room speaks. Quote in the original letters only the words whose
-  exact form matters, such as a title someone is called by or a phrase the owner set as a rule.
+## Duplicates and merges
 
-## What not to write
+- `bmo/brain_duplicates` (`limit` 1 to 500; default: 50) answers `pairs`, closest first: `first` and `second`
+  (the older first, shaped as `bmo/brain_list` rows), `subjectIds`, `vectorSimilarity` (null without vectors),
+  `wordShare`.
+- Per pair: merge two that say one thing with `bmo/brain_merge`; write a fuller one with `bmo/brain_learn` and
+  `strengthens`; invalidate the older or worse grounded of a contradiction with `bmo/brain_move`; leave a distinct
+  pair.
+- `bmo/brain_merge`: `memory_ids` (required, two or more live ids), `type` and `text` (required, holding what each
+  said), `importance` (default: the highest merged), `recallCondition`, `releaseCondition` (default: the one all
+  share). Each merged row is superseded. It answers `id`, `type`, `status`, `supersedes`.
 
-- Nothing a live memory already states: confirm it instead.
-- Nothing that names a host, a path, a token or a private address.
-- Not the whole conversation: episodes are what may matter later, facts what you would want to know next week.
+## Refusals
+
+An answer with `isError: true` is a refusal; its text says why.
+
+| Refusal | What to do |
+|---|---|
+| `... is required`, `... are required` | add the missing argument and call again |
+| `source is ...`, `status is ...` | use one of the values the text lists |
+| `validFrom is ...` | give `YYYY-MM-DD` or an RFC 3339 time, or leave it out |
+| `memory_ids names fewer than two memories` | name two or more ids, or close the one row with `bmo/brain_move` |
+| `the brain answered 400 bad-request: ...` | fix what the sentence names; a ground must be an episode id |
+| `the brain answered 404 not-found: ...` | the id is not in your brain: find it again with `bmo/brain_list` |
+| `the brain answered 409 conflict: ...` | the row is not live or a holder keeps it: list it again and act on the live version; never write over a holder's row |
+| `... has no brain`, `... more than one brain`, `the call names no agent`, `no BRAIN_ADDRESS ...` | the session cannot reach its brain: tell the owner; do not retry |
+| `the brain did not answer: ...`, `the brain answered 500 failed: ...` | call once more; if it fails again, go on without it and tell the owner |

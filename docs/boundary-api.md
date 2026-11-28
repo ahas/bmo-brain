@@ -568,10 +568,10 @@ host's call protocol states.
   `brain_merge` (`POST …/merges`). It writes as `agent-session`.
 - **Its manual, `tools/brain/manual.md`, is how the entries are used:** reading the recall and looking up what
   it does not hold, keeping episodes, judging a candidate against its likes and learning it, promises, checks,
-  follow-ups and states with their conditions, lessons, names, consolidation and the language of a memory. Six
-  entries name it, `brain_episode`, `brain_similar`, `brain_learn`, `brain_move`, `brain_list` and
-  `brain_unconsolidated`, so the tool host's describe answers it and the session is handed it with its first call
-  of one; the deployment places it beside the manifest.
+  follow-ups and states with their conditions, lessons, names, consolidation, duplicates and merges, the
+  language of a memory, and each refusal with what to do next. Every entry names it, so the tool host's
+  describe answers it and the session is handed it with its first call of one; the deployment places it beside
+  the manifest.
 - **Its fold is keyed by the turn's run, not the session.** `brain_fold` reports under the record's
   `BMO_RUN_NAME`, the run's name, which the agency gives every turn of a chat session afresh
   (`chat:<room>:<moment>`), while the marks a recall keeps are cleared by the key the receiver reports a fold
@@ -585,11 +585,11 @@ host's call protocol states.
   turn's run name, and no other call of the tool sends a session key.
 - **A call waits for the brain's answer** however long it takes: each entry is unbounded to the tool host, so
   no timeout ends it, only the brain's answer, a refused or broken connection, or its caller going away.
-- **A deployment places it** in `tools/brain/.placed/` inside the release: the executable, the manifest and
-  the schemas; and once the release stays up, registers that folder with the tool host as the service's own
-  tool, so no hand touches the registry. The registration allows every capability the manifest asks for,
-  `room.chat` and `brain.lessons`: the host refuses a manifest asking for one it does not allow and keeps the
-  tool it already holds.
+- **A deployment places it** in `tools/brain/.placed/` inside the release: the executable, the manifest, the
+  schemas and the manual; and once the release stays up, registers that folder with the tool host as the
+  service's own tool, so no hand touches the registry. The registration allows every capability the manifest
+  asks for, `room.chat` and `brain.lessons`: the host refuses a manifest asking for one it does not allow
+  and keeps the tool it already holds.
 
 `GET /discipline` answers `text/plain`: the discipline a chat agent's system prompt carries, how it reads and
 writes its brain every turn, the same text the skill ships as `every-turn.md`.
@@ -610,14 +610,17 @@ host's call protocol states.
   (`POST …/memories`), `memory_update` (`POST …/memories/{memoryId}/versions`), `memory_done` and
   `memory_candidate` (`PATCH …/memories/{memoryId}`), `memory_retire`
   (`PATCH …/memories/{memoryId}`), and `memory_revive` (`POST …/memories/{memoryId}/restorations`).
-- **A deployment places it** in `tools/memory/.placed/` inside the release: the executable, the manifest and
-  the schemas; and once the release stays up, registers that folder with the tool host as the service's own
-  tool, so no hand touches the registry.
+- **Its manual, `tools/memory/manual.md`, is how the entries are used:** how a memory is named, each entry's
+  arguments and answer, and each refusal with what to do next. Every entry names it; the deployment places it
+  beside the manifest.
+- **A deployment places it** in `tools/memory/.placed/` inside the release: the executable, the manifest, the
+  schemas and the manual; and once the release stays up, registers that folder with the tool host as the
+  service's own tool, so no hand touches the registry.
 
 ## The harness plugin
 
 The plugin is `brain-harness`: the MCP server `bmo-brain mcp` starts on standard input and output, and the
-skill `skills/brain-harness/SKILL.md`, which tells a harness when and how to use it. The server reaches the
+skill `skills/brain-harness/SKILL.md`, which tells a harness how to use it. The server reaches the
 service at `--brain <url>` (or `BRAIN_URL`) with the token `--token` (or `BRAIN_TOKEN`). Each tool is one
 call of one route through the brain's client, `bmo-brain-client`, a tool of a brain's route taking `brainId`
 (and `memoryId`) beside the route's own fields; a failure comes back as a tool error carrying the route's
