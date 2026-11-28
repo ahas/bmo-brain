@@ -374,7 +374,10 @@ A `told` or `inferred` learning of type `fact` is written as a `rumor`, and repl
 kept in the row's labels. The recall answer carries `unconsolidatedImportance`, the sum of the importance of
 the unconsolidated episodes, and `consolidationDue`, whether it has reached the brain's threshold.
 
-The skill ships the discipline a chat agent's system prompt carries, `skills/brain-harness/every-turn.md`.
+The skill ships the discipline a chat agent's system prompt carries, `skills/brain-harness/every-turn.md`: a
+short text saying to follow the recall and what a tool's first call hands, to look up what the recall does not
+hold, to write what it learns in the turn, and never to speak of the brain in a room. How each kind of memory is
+written is the tool's manual (「Its tool」), never the discipline.
 
 ### Sleep
 
@@ -558,6 +561,12 @@ host's call protocol states.
   (`GET …/unconsolidated`), `brain_consolidated` (`POST …/consolidated`), `brain_fold`
   (`POST …/folds`, the session key the record's `BMO_RUN_NAME`), `brain_duplicates` (`GET …/duplicates`) and
   `brain_merge` (`POST …/merges`). It writes as `agent-session`.
+- **Its manual, `tools/brain/manual.md`, is how the entries are used:** reading the recall and looking up what
+  it does not hold, keeping episodes, judging a candidate against its likes and learning it, promises, checks,
+  follow-ups and states with their conditions, lessons, names, consolidation and the language of a memory. Six
+  entries name it, `brain_episode`, `brain_similar`, `brain_learn`, `brain_move`, `brain_list` and
+  `brain_unconsolidated`, so the tool host's describe answers it and the session is handed it with its first call
+  of one; the deployment places it beside the manifest.
 - **Its fold is keyed by the turn's run, not the session.** `brain_fold` reports under the record's
   `BMO_RUN_NAME`, the run's name, which the agency gives every turn of a chat session afresh
   (`chat:<room>:<moment>`), while the marks a recall keeps are cleared by the key the receiver reports a fold

@@ -23,7 +23,8 @@ facts about them.
   hidden, with the moment it stopped holding. Who changed what, and when, is read off the versions.
 - **The agent writes its memories as it reads.** The chat agent, the supervisor of its rooms, reads every message
   of them anyway, so it decides at that moment what the brain learns and writes it through the brain's tools; the
-  discipline of a turn is a text the brain ships and the agent's system prompt carries. The brain supplies the
+  discipline of a turn is a short text the brain ships and the agent's system prompt carries, and how each kind
+  of memory is written is the brain tool's manual, handed with the tool's first call in a session. The brain supplies the
   judgement's material, the live memories like a candidate, and does the judgement's mechanics: a confirmation, a
   version, a closed fact, a new row, in one call. The brain runs no model and calls no unit.
 - **Per turn it hands out a short block,** chosen by relevance to the turn under a token

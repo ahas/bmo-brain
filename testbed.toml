@@ -93,7 +93,7 @@ phase = "before-flip"
 command = "bin/bmo-brain --config brain.toml tool-env"
 
 # The tool placed in its folder's .placed/, the folder the tool host reads: the executable the release's bin/
-# holds, its manifest and the schemas beside it.
+# holds, its manifest, the schemas and the manual beside it.
 [[deploy.step]]
 id = "place-brain-tool"
 phase = "before-flip"
@@ -101,7 +101,7 @@ command = '''
 set -eu
 rm -rf tools/brain/.placed
 mkdir -p tools/brain/.placed
-cp bin/brain-tool tools/brain/tool.toml tools/brain/*.json tools/brain/.placed/
+cp bin/brain-tool tools/brain/tool.toml tools/brain/*.json tools/brain/manual.md tools/brain/.placed/
 '''
 
 # The placed tool registered with the tool host under this service's name, so every release carries its

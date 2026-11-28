@@ -35,8 +35,9 @@ A failure comes back as a tool error whose text is JSON: `status`, `code` and `e
 ## A brain's memory
 
 The discipline of a turn, which a chat agent's system prompt carries, is `every-turn.md` beside this
-skill: read the recall before answering, keep episodes as you read, judge every fact against its likes and
-apply the judgement with one `brain_learn`, and consolidate when the brain says it is due.
+skill: follow the recall, look up what it does not hold, write what you learn in the turn, and consolidate when
+the brain says it is due. How each kind of memory is written is the hosted brain tool's manual,
+`tools/brain/manual.md`.
 
 - **Find the brain first:** `brain_brains` with `accountKey` and `agentKey`, or `brain_brain_add` where none
   stands. Every other brain tool takes `brainId`.

@@ -20,6 +20,7 @@ name = "brain_episode"
 title = "Keep an episode"
 description = "Keep what was just said as an episode of your brain, its text in English: who said it, the room, and an importance from 1 to 10."
 input = "brain_episode.json"
+manual = "manual.md"
 hints = { idempotent = false }
 capabilities = ["room.chat"]
 unbounded = true
@@ -30,6 +31,7 @@ name = "brain_similar"
 title = "Likes of a candidate"
 description = "The live memories most like a candidate fact: read these and judge the candidate before brain_learn. Under base stand the platform's shared memories most like it, which you read but never write, strengthen or replace."
 input = "brain_similar.json"
+manual = "manual.md"
 hints = { read_only = true }
 capabilities = ["room.chat"]
 unbounded = true
@@ -43,6 +45,7 @@ name = "brain_learn"
 title = "Learn"
 description = "Apply a learning whole, one fact to a call, its text in English: confirm the memories it repeats, version the one it strengthens, close the ones it contradicts (unless heard), and write it as a fact or a rumor by its source. A person's sheet is rendered from these facts; no sheet is written."
 input = "brain_learn.json"
+manual = "manual.md"
 hints = { idempotent = false }
 capabilities = ["room.chat"]
 unbounded = true
@@ -56,6 +59,7 @@ name = "brain_move"
 title = "Move a memory"
 description = "Move a memory's status: done for a promise kept, invalidated for a fact that stopped holding, active to approve a pending one."
 input = "brain_move.json"
+manual = "manual.md"
 hints = { idempotent = true }
 capabilities = ["room.chat"]
 unbounded = true
@@ -66,6 +70,7 @@ name = "brain_list"
 title = "List memories"
 description = "Your brain's memories by type, status, subject, key, words, or the situation they are for. Under base stand the platform's shared memories the same ask finds, which you read but never write, strengthen or replace."
 input = "brain_list.json"
+manual = "manual.md"
 hints = { read_only = true }
 capabilities = ["room.chat"]
 unbounded = true
@@ -79,6 +84,7 @@ name = "brain_unconsolidated"
 title = "Unconsolidated episodes"
 description = "The episodes not yet consolidated, highest priority first, for a consolidation."
 input = "brain_unconsolidated.json"
+manual = "manual.md"
 hints = { read_only = true }
 capabilities = ["room.chat"]
 unbounded = true
