@@ -190,7 +190,10 @@ they say so and exit 0, so a deployment on a machine with no brain goes on. A de
 yet, which the brain answers 409, as on a machine just installed before its first agent's brain is made, is said
 and exits 0 too: the service declares it again at its next deployment. Any other refusal of the brain is said and
 exits 1. A service's deployment calls it from the brain's deploy tree, `~/.local/share/bmo-brain/deploy/bin/`,
-once the service is up; the brain's own deployment declares the brain's own set the same way, from its `deploy/brain-holder.toml`.
+once the service is up, and the service's removal withdraws its set the same way before the service goes: an
+application's removal script, and for any other service a removal step its testbed declaration carries, which the
+testbed's `deploy remove` runs; the brain's own deployment declares the brain's own set the same way, from its
+`deploy/brain-holder.toml`.
 
 Every route below stands under `/brains/{brainId}` and answers 404 `not-found` for a brain that does not
 stand.

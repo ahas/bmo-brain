@@ -143,6 +143,18 @@ mkdir -p tools/memory/.placed
 cp bin/memory-tool tools/memory/tool.toml tools/memory/*.json tools/memory/.placed/
 '''
 
+# The same set withdrawn from every agent's brain when the service is taken off this machine (the testbed's
+# docs/deploy.md, 「Taking a repository off: `deploy remove`」); a machine with no brain passes.
+[[deploy.step]]
+id = "holder-withdraw"
+phase = "removal"
+command = '''
+set -eu
+brain="$HOME/.local/share/bmo-brain/deploy/bin/bmo-brain"
+[ -x "$brain" ] || exit 0
+"$brain" holder withdraw brain
+'''
+
 # The placed memory tool registered with the tool host under this service's name, carrying the room.tools
 # capability its entries ask for.
 [[deploy.step]]
