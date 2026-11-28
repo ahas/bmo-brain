@@ -152,3 +152,7 @@ command = '''
 set -eu
 "$HOME/.local/share/bmo-pocket/deploy/bin/bmo-pocket" put --service brain --placed --allow room.tools tools/memory/.placed
 '''
+
+# the release a person's machine runs, packed as an artifact (bmo-testbed's docs/artifacts.md)
+[artifact]
+keep = ["console", "skills"]
