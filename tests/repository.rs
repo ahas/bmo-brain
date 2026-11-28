@@ -253,7 +253,7 @@ fn text<'a>(within: &'a toml::Table, key: &str) -> &'a str {
 #[test]
 fn the_testbed_declaration_is_in_the_testbeds_format_and_carries_no_version() {
   let declaration = declaration();
-  let tables = ["test", "projects", "tools", "check", "build", "deploy", "runner", "events"];
+  let tables = ["test", "projects", "tools", "check", "build", "deploy", "runner", "events", "artifact"];
   let strange: Vec<&String> = declaration
     .keys()
     .filter(|key| !["testbed", "name"].contains(&key.as_str()) && !tables.contains(&key.as_str()))
