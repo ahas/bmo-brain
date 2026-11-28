@@ -140,6 +140,11 @@ pub async fn declare(file: &Path) -> Outcome {
       format!("holder declare: {} stands with {} memories", held.held_by, held.memories.len()),
       0,
     ),
+    // No brain the declaration reaches stands yet, as on a machine just installed: nothing holds the set, and the
+    // service declares it again at its next deployment, so the deployment goes on.
+    Err(why @ bmo_brain_client::ClientFailure::Answered { status: 409, .. }) => {
+      said(format!("holder declare: {why}; nothing declared yet"), 0)
+    }
     Err(why) => said(format!("holder declare: {why}"), 1),
   }
 }

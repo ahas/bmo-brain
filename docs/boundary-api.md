@@ -186,7 +186,9 @@ brain across every holder, so a service keys its rows by its own name, `<service
 /declarations`; `bmo-brain holder withdraw <key>` withdraws the holder with `DELETE /holders/{holderKey}`. Both
 reach the brain at the address and with the token the data root's `env/brain.env` holds, the file the tool reads
 (「Its tool」), the data root `BMO_DATA_DIR` names or `~/.local/share/bmo/data`; where that file does not stand,
-they say so and exit 0, so a deployment on a machine with no brain goes on. A refusal of the brain is said and
+they say so and exit 0, so a deployment on a machine with no brain goes on. A declaration no brain stands to hold
+yet, which the brain answers 409, as on a machine just installed before its first agent's brain is made, is said
+and exits 0 too: the service declares it again at its next deployment. Any other refusal of the brain is said and
 exits 1. A service's deployment calls it from the brain's deploy tree, `~/.local/share/bmo-brain/deploy/bin/`,
 once the service is up; the brain's own deployment declares the brain's own set the same way, from its `deploy/brain-holder.toml`.
 
