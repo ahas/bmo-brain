@@ -128,5 +128,5 @@ An answer with `isError: true` is a refusal; its text says why.
 | `the brain answered 400 bad-request: ...` | fix what the sentence names; a ground must be an episode id |
 | `the brain answered 404 not-found: ...` | the id is not in your brain: find it again with `bmo/brain_list` |
 | `the brain answered 409 conflict: ...` | the row is not live or a holder keeps it: list it again and act on the live version; never write over a holder's row |
-| `... has no brain`, `... more than one brain`, `the call names no agent`, `no BRAIN_ADDRESS ...` | the session cannot reach its brain: tell the owner; do not retry |
+| `... has no brain`, `... more than one brain`, `the call names no agent`, `the run works for no chat agent ...`, `no BRAIN_ADDRESS ...` | the session cannot reach its brain: tell the owner; do not retry |
 | `the brain did not answer: ...`, `the brain answered 500 failed: ...` | call once more; if it fails again, go on without it and tell the owner |

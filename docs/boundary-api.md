@@ -551,7 +551,10 @@ host's call protocol states.
   from the configuration before a deployment flips.
 - **It finds the agent's brain** by `BMO_BRAIN_AGENT` in the record's variables, the chat agent a run works for
   where its record names one, else the turn's agent, `BMO_TURN_AGENT`, else the record's holder: the one brain of
-  the kind `agent` registered for that agent key, so an org brain never stands for an agent. The turn's room,
+  the kind `agent` registered for that agent key, so an org brain never stands for an agent. A run that works for
+  a chat agent, a session holding `brain.lessons` and not `room.chat`, has no brain of its own: it finds the brain
+  `BMO_BRAIN_AGENT` names alone, which for a job's turn is the supervisor that ordered the job, and where its
+  record names none every call is refused, saying the run works for no chat agent. The turn's room,
   `BMO_TURN_CHAT`, is the room a write links where the call names none; a call's own `room` is a string or a
   number, both read as the room's key.
 - **It reads the base beside the agent's brain** for `brain_list` and `brain_similar` (`docs/design.md`, 「The

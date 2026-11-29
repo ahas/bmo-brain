@@ -67,7 +67,7 @@ const LESSONS: [&str; 3] = ["brain_similar", "brain_learn", "brain_list"];
 async fn a_run_working_for_a_chat_agent_reads_and_writes_that_agents_brain() {
   let served = Served::new().await;
 
-  served
+  let supervisor = served
     .client
     .brain_add(&NewBrain {
       account_key: "account-a".to_owned(),
@@ -78,7 +78,19 @@ async fn a_run_working_for_a_chat_agent_reads_and_writes_that_agents_brain() {
     .await
     .unwrap();
 
-  // The run is a worker's, which holds no brain of its own, working for agent-a.
+  // The run is a job's turn on a worker, which holds a brain of its own, working for agent-a, the supervisor
+  // that ordered the job.
+  let worker = served
+    .client
+    .brain_add(&NewBrain {
+      account_key: "account-a".to_owned(),
+      agent_key: "worker-a".to_owned(),
+      name: None,
+      kind: None,
+    })
+    .await
+    .unwrap();
+
   let session = json!({
     "holderName": "worker-a",
     "namespaces": ["bmo"],
@@ -98,6 +110,41 @@ async fn a_run_working_for_a_chat_agent_reads_and_writes_that_agents_brain() {
   let memories = found["structuredContent"]["memories"].as_array().unwrap();
 
   assert_eq!(memories.len(), 1, "{found}");
+
+  let everything = MemoriesQuery::default();
+  let in_supervisor = served.client.memories(supervisor.id, &everything).await.unwrap();
+  let in_worker = served.client.memories(worker.id, &everything).await.unwrap();
+
+  assert_eq!(in_supervisor.items.len(), 1, "the lesson lands in the supervisor's brain");
+  assert!(in_worker.items.is_empty(), "the run's own brain is never written");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_working_for_no_chat_agent_is_refused_plainly_rather_than_handed_its_own_brain() {
+  let served = Served::new().await;
+
+  served
+    .client
+    .brain_add(&NewBrain {
+      account_key: "account-a".to_owned(),
+      agent_key: "worker-a".to_owned(),
+      name: None,
+      kind: None,
+    })
+    .await
+    .unwrap();
+
+  let session = json!({
+    "holderName": "worker-a",
+    "namespaces": ["bmo"],
+    "capabilities": ["brain.lessons"],
+    "variables": { "BMO_TURN_AGENT": "worker-a", "BMO_RUN_NAME": "job-1" },
+  });
+  let refused = called_under(&served, "brain_list", json!({ "situation": "a suite" }), session);
+  let said = refused["content"][0]["text"].as_str().unwrap_or_default();
+
+  assert_eq!(refused["isError"], json!(true), "{refused}");
+  assert!(said.starts_with("the run works for no chat agent"), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

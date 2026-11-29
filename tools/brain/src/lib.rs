@@ -37,6 +37,10 @@ pub const ENV_FILE: &str = "env/brain.env";
 pub const ADDRESS_VARIABLE: &str = "BRAIN_ADDRESS";
 pub const TOKEN_VARIABLE: &str = "BRAIN_TOKEN";
 
+/// The capability a chat agent's own session holds, and the one a run working for a chat agent holds.
+pub const CHAT_CAPABILITY: &str = "room.chat";
+pub const LESSONS_CAPABILITY: &str = "brain.lessons";
+
 /// Who the tool writes as.
 pub const ACTOR: &str = "agent-session";
 
@@ -75,7 +79,19 @@ pub struct Session {
   #[serde(default)]
   pub holder_name: String,
   #[serde(default)]
+  pub capabilities: Vec<String>,
+  #[serde(default)]
   pub variables: BTreeMap<String, String>,
+}
+
+impl Session {
+  /// Whether the session is a run working for a chat agent's brain rather than its own: it holds the
+  /// narrower lessons form and not a chat agent's own entries.
+  pub fn works_for_another(&self) -> bool {
+    let holds = |capability: &str| self.capabilities.iter().any(|held| held == capability);
+
+    holds(LESSONS_CAPABILITY) && !holds(CHAT_CAPABILITY)
+  }
 }
 
 /// A tool result.
@@ -148,9 +164,17 @@ pub fn brain_at(session: &Session) -> Result<BrainClient, String> {
 }
 
 /// The agent whose brain the call writes: the chat agent the run works for, else the turn's agent, else the
-/// record's holder.
+/// record's holder. A run working for another agent's brain has that agent alone, never its own.
 pub fn agent_of(session: &Session) -> Result<String, String> {
   let named = |variable: &str| session.variables.get(variable).cloned().filter(|agent| !agent.is_empty());
+
+  if session.works_for_another() {
+    return named(BRAIN_AGENT_VARIABLE).ok_or_else(|| {
+      format!(
+        "the run works for no chat agent: its record names none in {BRAIN_AGENT_VARIABLE}, and it holds no brain of its own"
+      )
+    });
+  }
 
   named(BRAIN_AGENT_VARIABLE)
     .or_else(|| named(AGENT_VARIABLE))
