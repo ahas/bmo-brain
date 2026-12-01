@@ -4,18 +4,21 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use bmo_brain::store::Store;
-use bmo_brain::store::vectors::EmbeddingConfig;
+use bmo_brain::store::vectors::{EmbedFailure, EmbeddingConfig, says_the_model_is_unknown};
 use bmo_brain_client::{
   BrainClient, DuplicatesQuery, MemoriesQuery, NewBrain, NewMemory, Recall, RecallAsk, RecallPart,
   SimilarAsk, SubjectKey,
 };
 use serde_json::{Value, json};
+use tokio::task::JoinHandle;
 
 use crate::support::{Served, labels};
 
@@ -53,11 +56,17 @@ fn embedded(text: &str) -> Vec<f32> {
 struct Gate {
   down: Arc<AtomicBool>,
   asks: Arc<AtomicUsize>,
+  /// Whether the model named is out of the stand-in's table: it answers every ask for it as a gateway answers
+  /// a model it does not hold, naming the model in its own words.
+  unknown: Arc<AtomicBool>,
   /// The most characters of a text the stand-in takes, none where zero; it refuses a batch holding a longer one,
   /// and always refuses a text that says `unembeddable`, as an engine refuses a text past its context.
   limit: Arc<AtomicUsize>,
   /// Every text it was handed, in order.
   seen: Arc<std::sync::Mutex<Vec<String>>>,
+  /// The clock of the test's runtime at each ask: the time an ask stands at, rather than the time the test
+  /// happens to notice it.
+  asked_at: Arc<std::sync::Mutex<Vec<tokio::time::Instant>>>,
 }
 
 async fn embeddings(
@@ -66,12 +75,24 @@ async fn embeddings(
   Json(ask): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
   gate.asks.fetch_add(1, Ordering::SeqCst);
+  gate.asked_at.lock().unwrap().push(tokio::time::Instant::now());
   if gate.down.load(Ordering::SeqCst) {
     return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "down" })));
   }
   let bearer = headers.get("authorization").and_then(|value| value.to_str().ok());
   if bearer != Some(&format!("Bearer {KEY}")) {
     return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauthorized" })));
+  }
+  if gate.unknown.load(Ordering::SeqCst) {
+    let named = ask["model"].as_str().unwrap_or_default();
+    let said = format!(
+      "Invalid model name passed in model={named}. \
+       Call `/v1/models` to view available models for your key."
+    );
+    return (
+      StatusCode::BAD_REQUEST,
+      Json(json!({ "error": { "message": said, "type": "invalid_request_error", "code": "400" } })),
+    );
   }
   let texts: Vec<String> = serde_json::from_value(ask["input"].clone()).unwrap_or_default();
   gate.seen.lock().unwrap().extend(texts.iter().cloned());
@@ -110,8 +131,10 @@ impl Gateway {
     let gate = Gate {
       down: Arc::new(AtomicBool::new(false)),
       asks: Arc::new(AtomicUsize::new(0)),
+      unknown: Arc::new(AtomicBool::new(false)),
       limit: Arc::new(AtomicUsize::new(0)),
       seen: Arc::new(std::sync::Mutex::new(Vec::new())),
+      asked_at: Arc::new(std::sync::Mutex::new(Vec::new())),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -137,6 +160,85 @@ impl Gateway {
       max_tokens: 480,
       // The stand-in reads every word of a text, so the tests embed queries bare unless one asks otherwise.
       query_instruction: String::new(),
+      // The waits the service itself stands at: a test that means to wait holds the clock and names its own.
+      retry_pause_ms: 30_000,
+      unknown_model_pause_ms: 60_000,
+      unknown_model_pause_most_ms: 3_600_000,
+    }
+  }
+
+  /// The stand-in holding no model at all, answering every ask as a gateway answers a model out of its table.
+  fn holds_no_model(&self) {
+    self.gate.unknown.store(true, Ordering::SeqCst);
+  }
+
+  /// The stand-in holding the model again, as a registration made later leaves it.
+  fn holds_the_model(&self) {
+    self.gate.unknown.store(false, Ordering::SeqCst);
+  }
+
+  /// The clock carried on a step at a time until the gateway had been looked at `most` times. The test waits
+  /// on no real clock and never parks while a pause runs, which the runtime would sit out for real; a look
+  /// that does not come within the window ends the test.
+  async fn looked(&self, most: usize) {
+    let mut spent = 0;
+    while self.gate.asks.load(Ordering::SeqCst) < most {
+      assert!(spent < LOOKS_STAND_FOR, "the gateway was not looked at {most} times");
+      tokio::time::advance(Duration::from_millis(STEP)).await;
+      spent += STEP;
+    }
+  }
+
+  /// The milliseconds between each look and the one before it.
+  fn pauses(&self) -> Vec<u64> {
+    let at = self.gate.asked_at.lock().unwrap().clone();
+    at.windows(2).map(|pair| (pair[1] - pair[0]).as_millis() as u64).collect()
+  }
+}
+
+/// The state's first pause, the doubling of it, and the ceiling it stops at, as the test that holds the clock
+/// names them and waits for them.
+const UNKNOWN_PAUSE: u64 = 60_000;
+const UNKNOWN_PAUSE_CEILING: u64 = 240_000;
+
+/// The milliseconds the clock is carried on at a time.
+const STEP: u64 = 10;
+
+/// How far past its pause a look may be read at: the clock moves in steps, and a look stands only once the
+/// embedder has been through its reading of the store and the ask itself. A look never stands early.
+const LOOK_STANDS_FOR: u64 = 8_000;
+
+/// The most virtual time a test carries the clock while waiting for a look: far past every pause these tests
+/// name, and nothing on the real clock.
+const LOOKS_STAND_FOR: u64 = 3_000_000;
+
+/// A clock the test moves itself: the time is frozen, so `advance` carries it, and a blocking task is held
+/// running, so the runtime never carries the clock to the next timer on its own while the test stands aside.
+/// The clock runs again when the guard goes.
+struct HeldClock {
+  release: Option<mpsc::Sender<()>>,
+  blocking: Option<JoinHandle<()>>,
+}
+
+impl HeldClock {
+  fn held() -> HeldClock {
+    let (release, waiting) = mpsc::channel();
+    let blocking = tokio::task::spawn_blocking(move || {
+      let _ = waiting.recv();
+    });
+    HeldClock {
+      release: Some(release),
+      blocking: Some(blocking),
+    }
+  }
+}
+
+impl Drop for HeldClock {
+  fn drop(&mut self) {
+    // Letting go of the sender ends the blocking task, which lets the clock run again.
+    drop(self.release.take());
+    if let Some(blocking) = self.blocking.take() {
+      blocking.abort();
     }
   }
 }
@@ -488,4 +590,139 @@ async fn two_rows_about_one_subject_close_in_meaning_are_a_duplicate_candidate_w
   );
   assert!((pairs[0].word_share - 0.5).abs() < 1e-9, "{:?}", pairs[0]);
   assert!(pairs[0].vector_similarity.is_some_and(|cosine| cosine > 0.99), "{:?}", pairs[0]);
+}
+
+#[test]
+fn an_answer_naming_a_model_the_gateway_does_not_hold_reads_as_one_and_a_refused_text_does_not() {
+  assert!(says_the_model_is_unknown(
+    "Invalid model name passed in model=embedding. Call `/v1/models` to view available models for your key."
+  ));
+  assert!(says_the_model_is_unknown(
+    "The model `embedding` does not exist or you do not have access to it."
+  ));
+  assert!(says_the_model_is_unknown("model_not_found"));
+  assert!(says_the_model_is_unknown("Unknown model: embedding"));
+  assert!(says_the_model_is_unknown("No such model is registered: embedding"));
+  // A refusal of the text, of the key, or of the ask's shape says nothing of the model being unknown: the
+  // cutting of a long text stays the answer to those.
+  assert!(!says_the_model_is_unknown("the input exceeds the context size"));
+  assert!(!says_the_model_is_unknown(
+    "This model's maximum context length is 512 tokens; the ask carried 900 of them."
+  ));
+  assert!(!says_the_model_is_unknown("Required parameter 'input' is missing or empty"));
+  assert!(!says_the_model_is_unknown("The gateway's key is missing or wrong"));
+}
+
+#[tokio::test]
+async fn while_the_gateway_does_not_know_the_model_a_search_asks_it_nothing_and_words_alone_answer() {
+  let gateway = Gateway::new().await;
+  gateway.holds_no_model();
+  let mut config = gateway.config("stand-in");
+  config.unknown_model_pause_ms = UNKNOWN_PAUSE;
+  config.unknown_model_pause_most_ms = UNKNOWN_PAUSE_CEILING;
+  let served = Served::embedding(config).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let car = client.memory_add(brain, &memory("The car is red.")).await.unwrap();
+
+  // One pass of the embedder is one ask: no text is cut and sent again beside it, and no row is recorded as
+  // one the model refuses.
+  assert!(matches!(served.store.embed_backlog().await, Err(EmbedFailure::UnknownModel(_))));
+  assert_eq!(gateway.gate.asks.load(Ordering::SeqCst), 1);
+  let health = client.health().await.unwrap().embedding.unwrap();
+  assert_eq!((health.vectorised, health.lacking, health.rejected), (0, 1, 0));
+  assert_eq!((health.searches_by.as_str(), health.vector_skipped), ("words-only", 0));
+  assert!(
+    health
+      .unknown_model
+      .as_deref()
+      .is_some_and(|said| said.contains("Invalid model name passed in model")),
+    "{:?}",
+    health.unknown_model
+  );
+  assert!(health.last_error.is_some());
+  assert_eq!(served.store.vectors.unknown_model_pause(), Duration::from_millis(UNKNOWN_PAUSE));
+
+  // A search reaches the gateway not at all and counts as an ask by words alone.
+  let turn = recall(client, brain, "where is my car").await;
+  assert!(turn.chosen.iter().any(|c| c.memory_id == car.id), "{:?}", turn.chosen);
+  assert!(turn.chosen.iter().all(|c| c.vector_similarity.is_none()), "{:?}", turn.chosen);
+  let asked = gateway.gate.asks.load(Ordering::SeqCst);
+  let health = client.health().await.unwrap().embedding.unwrap();
+  assert_eq!((health.vector_asks, health.word_asks, health.vector_skipped), (0, 1, 0));
+
+  // An answer that still does not know the model grows the pause; the state was opened by the first of them,
+  // so a state reopened would stand at the first pause again.
+  assert!(matches!(served.store.embed_backlog().await, Err(EmbedFailure::UnknownModel(_))));
+  assert_eq!(gateway.gate.asks.load(Ordering::SeqCst), asked + 1);
+  assert_eq!(served.store.vectors.unknown_model_pause(), Duration::from_millis(UNKNOWN_PAUSE * 2));
+
+  // The gateway holds the model again: the answer that carries vectors ends the state and fills the row.
+  gateway.holds_the_model();
+  assert_eq!(served.store.embed_backlog().await, Ok(1));
+  assert_eq!(vectors_of(&served.store, "stand-in").await, [car.id]);
+  let health = client.health().await.unwrap().embedding.unwrap();
+  assert_eq!(
+    (
+      health.searches_by.as_str(),
+      health.unknown_model.as_deref(),
+      health.last_error.as_deref()
+    ),
+    ("meaning", None, None)
+  );
+  assert_eq!(served.store.vectors.unknown_model_pause(), Duration::from_millis(UNKNOWN_PAUSE));
+  // And a search reaches the gateway again.
+  recall(client, brain, "where is my car").await;
+  let health = client.health().await.unwrap().embedding.unwrap();
+  assert_eq!((health.vector_asks, health.word_asks, health.vector_skipped), (1, 1, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_the_gateway_does_not_know_waits_the_long_pause_and_no_write_shortens_it() {
+  // The clock moves only where this test moves it, and every look is read at the time it stood for: no pause
+  // of the configuration is waited on the real clock.
+  let held = HeldClock::held();
+  let gateway = Gateway::new().await;
+  gateway.holds_no_model();
+  let mut config = gateway.config("stand-in");
+  config.unknown_model_pause_ms = UNKNOWN_PAUSE;
+  config.unknown_model_pause_most_ms = UNKNOWN_PAUSE_CEILING;
+  let served = Served::embedding(config).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let mut embedded = served.store.vectors.embedded();
+  let embedder = bmo_brain::store::vectors::stand(served.store.clone());
+
+  // The first write wakes the embedder, and the gateway answers that it does not know the model.
+  let dog = client.memory_add(brain, &memory("The dog sleeps.")).await.unwrap();
+  gateway.looked(1).await;
+
+  // A further write wakes the embedder, and the state's pause runs out all the same. The looks go on standing
+  // at the pause the state opens with, at its double, and at the ceiling it stops at: one look per pause, no
+  // wake cutting one short, and no flood between them.
+  let car = client.memory_add(brain, &memory("The car is red.")).await.unwrap();
+  gateway.looked(5).await;
+  let pauses = [UNKNOWN_PAUSE, UNKNOWN_PAUSE * 2, UNKNOWN_PAUSE_CEILING, UNKNOWN_PAUSE_CEILING];
+  for (due, stood) in pauses.iter().zip(gateway.pauses()) {
+    assert!(
+      *due <= stood && stood <= *due + LOOK_STANDS_FOR,
+      "a look stood {stood}ms after the last, where one of {due}ms was due and none earlier"
+    );
+  }
+
+  // The model is registered while a pause runs: no restart is needed, the next look ends the state and fills
+  // both rows in one batch.
+  gateway.holds_the_model();
+  gateway.looked(6).await;
+  let mut stored = vectors_of(&served.store, "stand-in").await;
+  while stored.len() < 2 {
+    embedded.changed().await.unwrap();
+    stored = vectors_of(&served.store, "stand-in").await;
+  }
+  assert_eq!(stored, [dog.id, car.id]);
+  let health = client.health().await.unwrap().embedding.unwrap();
+  assert_eq!((health.searches_by.as_str(), health.vectorised, health.lacking), ("meaning", 2, 0));
+  assert!(health.unknown_model.is_none());
+  embedder.abort();
+  drop(held);
 }

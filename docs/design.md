@@ -461,12 +461,21 @@ A memory is also searched by its meaning, as a vector its text is embedded into,
   its texts are embedded one by one; a text still refused is tried again cut to half as many tokens, down to
   64, and one refused even then is recorded as one the model does not embed, counted in the health answer and
   passed over until the model changes, where the gateway takes a text of two letters; where it refuses that too,
-  the gateway refuses every ask, as while the model is out of its table, and nothing is recorded.
+  the gateway refuses every ask, and nothing is recorded.
+- **The gateway's answer that it does not know the model is no refusal of a text:** where it says the name the
+  configuration gives is not one it holds, the brain holds that as a standing state instead of cutting the text,
+  and stops asking for vectors. While the state stands every search goes by words alone and asks the gateway
+  nothing, the embedder looks again after `unknown_model_pause_ms`, doubled for each answer that still does not
+  know the model up to `unknown_model_pause_most_ms`, and a write wakes it to no ask at all. The journal says once
+  that search is by words alone and why, naming the model and the gateway's address, and says again when the
+  state ends: the first answer carrying vectors ends it, so a model registered later needs no restart. The
+  health answer names what the brain searches by now, and carries the gateway's own reason while it searches by
+  words alone.
 - **Every write is embedded after it:** a new row or version wakes the brain's embedder, which embeds the live
   rows lacking a vector of the current model in batches, the configuration's batch at a time, and keeps each
-  vector beside its row. While the gateway refuses or does not answer, it tries again after a pause. A row with
-  no vector yet is searched by its words alone. At start, once the vectors are read in, the embedder fills
-  every live row lacking one; `bmo-brain embed` does the same once and ends.
+  vector beside its row. While the gateway refuses or does not answer, it tries again after `retry_pause_ms`. A
+  row with no vector yet is searched by its words alone. At start, once the vectors are read in, the embedder
+  fills every live row lacking one; `bmo-brain embed` does the same once and ends.
 - **The vectors are searched in the process:** the vectors of the current model are read into memory at start
   and kept as the embedder stores them; a query is compared with every vector of its brain by cosine, and a
   row found no longer live is let go of. Nearest-neighbour search inside the database may take its place.
@@ -474,9 +483,11 @@ A memory is also searched by its meaning, as a vector its text is embedded into,
   model's. A change of model leaves the new model's vectors empty until the embedder has filled every live row,
   and the other models' vectors are deleted once it has.
 - **A query is embedded once an ask:** a recall's turn words, a similar ask's text, a memory list's words, cut
-  as a row's text is, the instruction counted in.
-  Where the gateway does not answer, the ask is answered by words alone and counted as skipped; the health
-  answer carries how many asks used vectors, how many words alone, and how many were skipped.
+  as a row's text is, the instruction counted in. Where the gateway gives no vectors, the ask is answered by
+  words alone and counted among the asks that searched by words alone, and counted as skipped besides where it
+  did not answer at all; where it answers that it does not know the model, the search asks it nothing further
+  while that state stands. The health answer carries how many asks used vectors, how many words alone, how many
+  were skipped, and whether the gateway knows the model it names.
 
 ## What the brain counts
 

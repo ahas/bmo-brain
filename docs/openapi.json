@@ -616,13 +616,24 @@
             "format": "int64",
             "type": "integer"
           },
+          "searchesBy": {
+            "description": "What the brain searches by now: `meaning`, or `words-only` while the gateway's answers say it does not\nknow this model, the state in which a search asks the gateway nothing at all.",
+            "type": "string"
+          },
+          "unknownModel": {
+            "description": "What the gateway's answer said about this model while it does not know it, or null while it knows it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "vectorAsks": {
             "description": "The asks since the service started that searched with vectors.",
             "format": "int64",
             "type": "integer"
           },
           "vectorSkipped": {
-            "description": "The asks searched by words alone because the gateway did not answer.",
+            "description": "The asks searched by words alone because the gateway gave no vectors.",
             "format": "int64",
             "type": "integer"
           },
@@ -651,6 +662,8 @@
           "vectorAsks",
           "wordAsks",
           "vectorSkipped",
+          "searchesBy",
+          "unknownModel",
           "lastError"
         ],
         "type": "object"

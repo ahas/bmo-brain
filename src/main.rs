@@ -193,7 +193,7 @@ async fn embed(config: &Config) -> Result<(), String> {
   let store = Store::lazy(&config.database)?
     .by(config.rules.clone())
     .embedding(config.embedding.clone());
-  let embedded = store.embed_backlog().await?;
+  let embedded = store.embed_backlog().await.map_err(|why| why.to_string())?;
   println!("embedded {embedded}");
   Ok(())
 }

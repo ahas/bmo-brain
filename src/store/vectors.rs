@@ -16,8 +16,17 @@ use tokio::task::JoinHandle;
 
 use super::{Held, Store, now};
 
-/// How long the embedder waits before it asks the gateway again after an ask failed.
+/// How long the embedder waits before it asks the gateway again after an answer that gave no vectors, where the
+/// configuration names no `retry_pause_ms`.
 const RETRY_PAUSE: Duration = Duration::from_secs(30);
+
+/// How long the embedder waits before it looks again after the first answer that the gateway does not know the
+/// model, where the configuration names no `unknown_model_pause_ms`.
+const UNKNOWN_MODEL_PAUSE: Duration = Duration::from_secs(60);
+
+/// The most the embedder's pause for a model the gateway does not know grows to, where the configuration names
+/// no `unknown_model_pause_most_ms`.
+const UNKNOWN_MODEL_PAUSE_MOST: Duration = Duration::from_secs(3600);
 
 /// The text the gateway is asked to embed before a refused text is recorded as the model's to refuse.
 const PROBE: &str = "ok";
@@ -48,6 +57,17 @@ pub struct EmbeddingConfig {
   /// The instruction a query is embedded after; none where it is empty.
   #[serde(default = "default_query_instruction")]
   pub query_instruction: String,
+  /// How long the embedder waits before it asks the gateway again after an answer that gave no vectors, in
+  /// milliseconds.
+  #[serde(default = "default_retry_pause_ms")]
+  pub retry_pause_ms: u64,
+  /// How long the embedder waits before it looks again after the first answer that the gateway does not know
+  /// the model, in milliseconds. Each answer that still does not know it doubles the wait.
+  #[serde(default = "default_unknown_model_pause_ms")]
+  pub unknown_model_pause_ms: u64,
+  /// The most the wait for a model the gateway does not know grows to, in milliseconds.
+  #[serde(default = "default_unknown_model_pause_most_ms")]
+  pub unknown_model_pause_most_ms: u64,
 }
 
 fn default_max_tokens() -> usize {
@@ -70,10 +90,33 @@ fn default_batch() -> usize {
   32
 }
 
+fn default_retry_pause_ms() -> u64 {
+  u64::try_from(RETRY_PAUSE.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn default_unknown_model_pause_ms() -> u64 {
+  u64::try_from(UNKNOWN_MODEL_PAUSE.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn default_unknown_model_pause_most_ms() -> u64 {
+  u64::try_from(UNKNOWN_MODEL_PAUSE_MOST.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// One row's vector as the index holds it: its brain, and the vector scaled to length one.
 struct Entry {
   brain_id: i64,
   unit: Vec<f32>,
+}
+
+/// The gateway's answer that it does not know the model the configuration names, standing until an answer
+/// carries vectors.
+struct UnknownModel {
+  /// What the answer that opened the state said. The answers that find the state standing leave it alone, so
+  /// the journal's notice and the health answer stand from the first of them.
+  said: String,
+  /// How long the embedder waits before it looks again: the configuration's first pause at the state's opening,
+  /// doubled by each answer that still does not know the model, up to the ceiling.
+  pause: Duration,
 }
 
 /// The vectors of the current model, the embedder's wake, and what the asks came to.
@@ -87,6 +130,7 @@ pub struct Vectors {
   word_asks: AtomicI64,
   skipped: AtomicI64,
   last_error: Mutex<Option<String>>,
+  unknown_model: Mutex<Option<UnknownModel>>,
 }
 
 impl std::fmt::Debug for Vectors {
@@ -109,6 +153,7 @@ impl Vectors {
       word_asks: AtomicI64::new(0),
       skipped: AtomicI64::new(0),
       last_error: Mutex::new(None),
+      unknown_model: Mutex::new(None),
     }
   }
 
@@ -141,8 +186,73 @@ impl Vectors {
     }
   }
 
-  /// The texts embedded by the gateway, in their order, or why not: refused, where the gateway answered that
-  /// the ask is not one it takes, or down otherwise.
+  /// The gateway answered that it does not know the model the configuration names: the state stands, its pause
+  /// grown towards the ceiling by each answer that finds it standing. `true` is where this answer opened the
+  /// state; only that answer is said in the journal, so the notice stands once and never on every ask.
+  fn note_the_model_unknown(&self, said: &str) -> bool {
+    let (first, most) = self.unknown_model_pauses();
+    let mut standing = self.unknown_model.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match standing.as_mut() {
+      None => {
+        *standing = Some(UnknownModel {
+          said: said.to_owned(),
+          pause: first,
+        });
+        true
+      }
+      Some(stood) => {
+        stood.pause = stood.pause.mul_f32(2.0).min(most);
+        false
+      }
+    }
+  }
+
+  /// An answer came that carries vectors, so the gateway knows the model after all: the state ends. `true` is
+  /// where it stood, and that ending is said in the journal once.
+  fn note_the_model_known(&self) -> bool {
+    let stood = self.unknown_model.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+    stood.is_some()
+  }
+
+  /// Why the brain searches by words alone because of the gateway's own table of models: what the answer that
+  /// opened the state said, where one stands.
+  fn unknown_model(&self) -> Option<String> {
+    let standing = self.unknown_model.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    standing.as_ref().map(|stood| stood.said.clone())
+  }
+
+  /// How long the embedder waits before it asks the gateway again after an answer that gave no vectors.
+  fn retry_pause(&self) -> Duration {
+    match &self.config {
+      Some(config) => Duration::from_millis(config.retry_pause_ms),
+      None => RETRY_PAUSE,
+    }
+  }
+
+  /// How long the embedder waits before it asks the gateway again while the state that the gateway does not know
+  /// the model stands: the pause the answers so far have grown to. Where none stands, the pause the
+  /// configuration names for the first answer of a state.
+  pub fn unknown_model_pause(&self) -> Duration {
+    let (first, _) = self.unknown_model_pauses();
+    let standing = self.unknown_model.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    standing.as_ref().map_or(first, |stood| stood.pause)
+  }
+
+  /// The pause the configuration names for a model the gateway does not know, and the ceiling it grows to.
+  fn unknown_model_pauses(&self) -> (Duration, Duration) {
+    match &self.config {
+      Some(config) => (
+        Duration::from_millis(config.unknown_model_pause_ms),
+        Duration::from_millis(config.unknown_model_pause_most_ms),
+      ),
+      None => (UNKNOWN_MODEL_PAUSE, UNKNOWN_MODEL_PAUSE_MOST),
+    }
+  }
+
+  /// The texts embedded by the gateway, in their order, or why not: the model unknown, where the gateway
+  /// answered that the name it was given is not one it holds, refused where it answered that the ask is not one
+  /// it takes, or down otherwise. An answer that carries vectors ends the state the first kind opens, and both
+  /// endings of that state are said in the journal, once each.
   async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, GatewayFault> {
     let (Some(config), Some(http)) = (&self.config, &self.http) else {
       return Err(GatewayFault::Down("no embedding model is named".to_owned()));
@@ -161,11 +271,31 @@ impl Vectors {
       .await
       .map_err(|why| GatewayFault::Down(format!("{address}: {why}")))?;
     let status = answer.status();
-    if status.as_u16() == 400 {
-      return Err(GatewayFault::Refused(format!("{address} answered {status}")));
-    }
     if !status.is_success() {
-      return Err(GatewayFault::Down(format!("{address} answered {status}")));
+      // The answer's own words say which refusal this is: one naming a model the gateway does not hold is no
+      // refusal of the text, and cutting the text is not the answer to it.
+      let said = gateway_sentence(&answer.text().await.unwrap_or_default());
+      let unknown = status.as_u16() == 400 && said.as_deref().is_some_and(says_the_model_is_unknown);
+      let why = match said {
+        Some(said) => format!("{address} answered {status}: {said}"),
+        None => format!("{address} answered {status}"),
+      };
+      if unknown {
+        if self.note_the_model_unknown(&why) {
+          eprintln!(
+            "bmo-brain: search is by words only: the gateway does not know the model {}: {why}",
+            config.model
+          );
+        }
+        return Err(GatewayFault::UnknownModel(why));
+      }
+      return Err(match status.as_u16() {
+        400 => GatewayFault::Refused(why),
+        _ => GatewayFault::Down(why),
+      });
+    }
+    if self.note_the_model_known() {
+      eprintln!("bmo-brain: search is by meaning again: the gateway knows the model {}", config.model);
     }
     let mut answered: EmbeddingAnswer =
       answer.json().await.map_err(|why| GatewayFault::Down(format!("{address}: {why}")))?;
@@ -189,22 +319,24 @@ impl Vectors {
   }
 
   /// One text embedded, cut to half as many tokens each time the gateway refuses it, down to the fewest: its
-  /// vector, none where it was refused even then, or why the gateway did not answer.
-  async fn embed_one(&self, text: &str, most: f64) -> Result<Option<Vec<f32>>, String> {
+  /// vector, none where it was refused even then, or why the gateway gave it no vector.
+  async fn embed_one(&self, text: &str, most: f64) -> Result<Option<Vec<f32>>, EmbedFailure> {
     let mut budget = most;
     loop {
       match self.embed(&[cut(text, budget)]).await {
         Ok(mut vectors) => return Ok(vectors.pop()),
+        // An answer that the model is out of the gateway's table ends the ask: cutting the text answers nothing.
+        Err(GatewayFault::UnknownModel(why)) => return Err(EmbedFailure::UnknownModel(why)),
         Err(GatewayFault::Refused(_)) if budget > TOKENS_LEAST => budget = (budget / 2.0).max(TOKENS_LEAST),
         // Refused even at the fewest tokens: the text is the model's to refuse only where the gateway takes a
-        // text of two letters, else the gateway itself refuses every ask, as while the model is out of its table.
+        // text of two letters, else the gateway itself refuses every ask, and nothing is recorded.
         Err(GatewayFault::Refused(why)) => {
           return match self.embed(&[PROBE.to_owned()]).await {
             Ok(_) => Ok(None),
-            Err(_) => Err(format!("{why}, and it refuses a text of two letters too")),
+            Err(_) => Err(EmbedFailure::Failed(format!("{why}, and it refuses a text of two letters too"))),
           };
         }
-        Err(GatewayFault::Down(why)) => return Err(why),
+        Err(GatewayFault::Down(why)) => return Err(EmbedFailure::Failed(why)),
       }
     }
   }
@@ -214,6 +346,8 @@ impl Vectors {
 enum GatewayFault {
   /// It answered that the ask is not one it takes: a text too long for the engine's context among them.
   Refused(String),
+  /// It answered that the model the ask names is not one it holds.
+  UnknownModel(String),
   /// It did not answer, or answered otherwise than with the vectors.
   Down(String),
 }
@@ -221,10 +355,70 @@ enum GatewayFault {
 impl GatewayFault {
   fn said(self) -> String {
     match self {
-      Self::Refused(why) | Self::Down(why) => why,
+      Self::Refused(why) | Self::UnknownModel(why) | Self::Down(why) => why,
     }
   }
 }
+
+/// Why a pass of the embedder came to an end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmbedFailure {
+  /// The gateway answered that it does not know the model: every search goes by words alone until an answer
+  /// says otherwise, and the embedder waits its longer pause, which no write cuts short.
+  UnknownModel(String),
+  /// The gateway refused an ask, did not answer, or the brain's own reading of it failed.
+  Failed(String),
+}
+
+impl EmbedFailure {
+  fn said(&self) -> &str {
+    match self {
+      Self::UnknownModel(why) | Self::Failed(why) => why,
+    }
+  }
+}
+
+impl std::fmt::Display for EmbedFailure {
+  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(out, "{}", self.said())
+  }
+}
+
+/// How many characters of the gateway's own answer are kept as the reason it gave.
+const SAID_MOST: usize = 400;
+
+/// The gateway's own sentence of an answer: its `error.message` where it answers in the shape it serves errors
+/// in, that sentence where its `error` is one outright, else its answer entire, and none where it said nothing.
+fn gateway_sentence(body: &str) -> Option<String> {
+  let read: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+  let said = match read.get("error") {
+    Some(serde_json::Value::String(sentence)) => sentence.clone(),
+    Some(error) => error.get("message").and_then(serde_json::Value::as_str).unwrap_or(body).to_owned(),
+    None => body.to_owned(),
+  };
+  let said = said.trim();
+  (!said.is_empty()).then(|| said.chars().take(SAID_MOST).collect())
+}
+
+/// Whether the gateway's own words say a model is not one it holds. Matched on what the words say about the
+/// model rather than on any whole sentence, which the gateway chose before the brain did and may choose again:
+/// the words must name a model and say it is not there, so a refusal of a text, which says the text is too long
+/// or of the wrong shape, never reads as one.
+pub fn says_the_model_is_unknown(said: &str) -> bool {
+  let words = said.to_lowercase().replace(['_', '-'], " ");
+  words.contains("model") && UNKNOWN_MODEL_SAYS.iter().any(|says| words.contains(says))
+}
+
+/// What a gateway's answer may say of a model it does not hold, each read within words that name a model.
+const UNKNOWN_MODEL_SAYS: [&str; 7] = [
+  "invalid model",
+  "unknown model",
+  "no such model",
+  "model not found",
+  "not a valid model",
+  "does not exist",
+  "not supported",
+];
 
 /// A conservative count of a text's tokens, never asking the engine: a CJK or Hangul character counts as one
 /// token, any other three characters as one.
@@ -336,8 +530,9 @@ impl Store {
   }
 
   /// Every live row lacking a vector of the current model embedded and kept, a batch at a time; once none
-  /// lacks one, the other models' vectors deleted. How many rows it embedded, or why the gateway did not.
-  pub async fn embed_backlog(&self) -> Result<i64, String> {
+  /// lacks one, the other models' vectors deleted. How many rows it embedded, or why the gateway gave it no
+  /// vectors, the answer that the model is not one the gateway holds standing apart from the rest.
+  pub async fn embed_backlog(&self) -> Result<i64, EmbedFailure> {
     let Some(config) = self.vectors.config.clone() else {
       return Ok(0);
     };
@@ -354,14 +549,14 @@ impl Store {
       .bind(i64::try_from(config.batch.max(1)).unwrap_or(32))
       .fetch_all(&self.pool)
       .await
-      .map_err(|why| why.to_string())?;
+      .map_err(|why| EmbedFailure::Failed(why.to_string()))?;
       if lacking.is_empty() {
         for table in ["memory_vectors", "memory_vector_rejections"] {
           sqlx::query(&format!("DELETE FROM {table} WHERE model <> $1"))
             .bind(&config.model)
             .execute(&self.pool)
             .await
-            .map_err(|why| why.to_string())?;
+            .map_err(|why| EmbedFailure::Failed(why.to_string()))?;
         }
         return Ok(embedded);
       }
@@ -373,14 +568,20 @@ impl Store {
       // refused even at the fewest tokens is recorded as one the model does not embed.
       let vectors: Vec<Option<Vec<f32>>> = match self.vectors.embed(&texts).await {
         Ok(vectors) => vectors.into_iter().map(Some).collect(),
+        // An answer that the gateway does not know the model ends the pass at once: the texts are the same
+        // texts the next ask would carry, and every one of them would come back the same way.
+        Err(GatewayFault::UnknownModel(why)) => {
+          self.vectors.failed(&why);
+          return Err(EmbedFailure::UnknownModel(why));
+        }
         Err(GatewayFault::Refused(_)) => {
           let mut each = Vec::with_capacity(lacking.len());
           for (_, _, text, condition) in &lacking {
             match self.vectors.embed_one(&row_text(text, condition.as_deref()), most).await {
               Ok(vector) => each.push(vector),
-              Err(why) => {
-                self.vectors.failed(&why);
-                return Err(why);
+              Err(failure) => {
+                self.vectors.failed(failure.said());
+                return Err(failure);
               }
             }
           }
@@ -388,7 +589,7 @@ impl Store {
         }
         Err(GatewayFault::Down(why)) => {
           self.vectors.failed(&why);
-          return Err(why);
+          return Err(EmbedFailure::Failed(why));
         }
       };
       self.vectors.answered();
@@ -404,7 +605,7 @@ impl Store {
           .bind(at)
           .execute(&self.pool)
           .await
-          .map_err(|why| why.to_string())?;
+          .map_err(|why| EmbedFailure::Failed(why.to_string()))?;
           continue;
         };
         sqlx::query(
@@ -418,7 +619,7 @@ impl Store {
         .bind(at)
         .execute(&self.pool)
         .await
-        .map_err(|why| why.to_string())?;
+        .map_err(|why| EmbedFailure::Failed(why.to_string()))?;
         if let Some(unit) = unit(vector) {
           let mut index = self.vectors.index.write().unwrap_or_else(|poisoned| poisoned.into_inner());
           index.insert(
@@ -436,13 +637,16 @@ impl Store {
   }
 
   /// A query's words embedded for one ask, counted as an ask with vectors, by words alone, or skipped where the
-  /// gateway did not answer; none where it was not embedded.
+  /// gateway gave no vectors; none where it was not embedded. Where the state that the gateway does not know
+  /// the model stands, the gateway is asked nothing at all and the ask is one by words alone.
   pub(crate) async fn query_vector(&self, words: &str) -> Option<Query> {
     if words.trim().is_empty() {
       return None;
     }
     let vectors = &self.vectors;
-    if !vectors.configured() {
+    // No model named, or one the gateway's answers say it does not hold: the ask goes by words alone and the
+    // gateway is asked nothing.
+    if !vectors.configured() || vectors.unknown_model().is_some() {
       vectors.word_asks.fetch_add(1, Ordering::Relaxed);
       return None;
     }
@@ -463,6 +667,13 @@ impl Store {
             None
           }
         }
+      }
+      // An answer that the gateway does not know the model is no skipped ask: it is the answer that opens the
+      // state in which every further search asks the gateway nothing at all.
+      Err(GatewayFault::UnknownModel(why)) => {
+        vectors.failed(&why);
+        vectors.word_asks.fetch_add(1, Ordering::Relaxed);
+        None
       }
       Err(fault) => {
         vectors.failed(&fault.said());
@@ -527,6 +738,7 @@ impl Store {
     .await
     .unwrap_or_default();
     let vectors = &self.vectors;
+    let unknown_model = vectors.unknown_model();
     Some(EmbeddingHealth {
       address: config.address.clone(),
       key_file: config.key_file.display().to_string(),
@@ -541,13 +753,16 @@ impl Store {
       vector_asks: vectors.vector_asks.load(Ordering::Relaxed),
       word_asks: vectors.word_asks.load(Ordering::Relaxed),
       vector_skipped: vectors.skipped.load(Ordering::Relaxed),
+      searches_by: if unknown_model.is_some() { "words-only" } else { "meaning" }.to_owned(),
+      unknown_model,
       last_error: vectors.last_error.lock().ok().and_then(|last| last.clone()),
     })
   }
 }
 
 /// The embedder, running until it is aborted: it fills the rows lacking a vector whenever a write wakes it, and
-/// after a pause where the gateway did not answer.
+/// after a pause where the gateway gave no vectors. Where the gateway's answers say it does not know the model,
+/// the pause is the longer one that grows towards its ceiling, and a wake asks the gateway nothing at all.
 pub fn stand(store: Store) -> JoinHandle<()> {
   tokio::spawn(async move {
     if !store.vectors.configured() {
@@ -556,11 +771,22 @@ pub fn stand(store: Store) -> JoinHandle<()> {
     loop {
       match store.embed_backlog().await {
         Ok(_) => store.vectors.wake.notified().await,
-        Err(why) => {
+        Err(EmbedFailure::Failed(why)) => {
           eprintln!("bmo-brain: the embedder could not embed: {why}");
           tokio::select! {
-            () = tokio::time::sleep(RETRY_PAUSE) => {}
+            () = tokio::time::sleep(store.vectors.retry_pause()) => {}
             () = store.vectors.wake.notified() => {}
+          }
+        }
+        Err(EmbedFailure::UnknownModel(_)) => {
+          // The journal already says search is by words only and why. A write wakes the embedder to no ask: the
+          // wake is taken and the pause runs out, and only then does it look at the gateway's table again.
+          let again = tokio::time::Instant::now() + store.vectors.unknown_model_pause();
+          loop {
+            tokio::select! {
+              () = tokio::time::sleep_until(again) => break,
+              () = store.vectors.wake.notified() => {}
+            }
           }
         }
       }

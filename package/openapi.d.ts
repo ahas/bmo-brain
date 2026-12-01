@@ -985,13 +985,20 @@ export interface components {
              */
             rejected: number;
             /**
+             * @description What the brain searches by now: `meaning`, or `words-only` while the gateway's answers say it does not
+             *     know this model, the state in which a search asks the gateway nothing at all.
+             */
+            searchesBy: string;
+            /** @description What the gateway's answer said about this model while it does not know it, or null while it knows it. */
+            unknownModel: string | null;
+            /**
              * Format: int64
              * @description The asks since the service started that searched with vectors.
              */
             vectorAsks: number;
             /**
              * Format: int64
-             * @description The asks searched by words alone because the gateway did not answer.
+             * @description The asks searched by words alone because the gateway gave no vectors.
              */
             vectorSkipped: number;
             /**

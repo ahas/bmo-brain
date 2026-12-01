@@ -150,8 +150,13 @@ pub struct EmbeddingHealth {
   pub vector_asks: i64,
   /// The asks since the service started that searched by words alone.
   pub word_asks: i64,
-  /// The asks searched by words alone because the gateway did not answer.
+  /// The asks searched by words alone because the gateway gave no vectors.
   pub vector_skipped: i64,
+  /// What the brain searches by now: `meaning`, or `words-only` while the gateway's answers say it does not
+  /// know this model, the state in which a search asks the gateway nothing at all.
+  pub searches_by: String,
+  /// What the gateway's answer said about this model while it does not know it, or null while it knows it.
+  pub unknown_model: Option<String>,
   /// Why the last ask of the gateway failed, or null.
   pub last_error: Option<String>,
 }

@@ -36,7 +36,8 @@ name = "brain.console"
 file = "env/brain-console.token"
 
 # The name the embedding model is registered under in the LLM gateway. Where the gateway holds no such
-# registration, every search is by words alone and the brain keeps asking after a pause.
+# registration, every search is by words alone: the brain says so once in its journal, looks again after a
+# pause that grows to an hour, and needs no restart once the model is registered.
 [[input]]
 name = "brain.embedding-model"
 what = "The name an embedding model of 1024-dimension vectors is registered under in agency's LLM gateway, as the gateway's model list shows it; leave the default where none is registered yet."
