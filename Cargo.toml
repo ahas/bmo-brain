@@ -12,6 +12,8 @@ license = "MIT"
 [workspace.dependencies]
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 bmo-brain-client = { path = "crates/client" }
+# The road between units of one machine: the socket beside a port.
+bmo-app-transport = { path = "../../base/app-sdk/crates/transport" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 clap = { version = "4.5.40", features = ["derive", "env"] }
 futures-util = "0.3.34"
@@ -54,6 +56,8 @@ path = "src/main.rs"
 axum.workspace = true
 # The wire types, and the client the MCP server and the health ask call through.
 bmo-brain-client.workspace = true
+# The road the calls take within one machine, and the socket this service answers beside its port.
+bmo-app-transport = { workspace = true, features = ["serve"] }
 # The dates a sheet split reads, and the days a sheet and a recall line print.
 chrono.workspace = true
 # The binary's command line.

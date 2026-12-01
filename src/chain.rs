@@ -100,8 +100,8 @@ pub fn account_service(data_root: Option<&Path>) -> Result<Option<AccountService
 
 /// Every kind declared, `PUT /chain/kinds/{key}`, the keys declared in order; the first refusal is the error.
 pub async fn declare(service: &AccountService) -> Result<Vec<String>, String> {
-  let http = HttpClient::builder()
-    .no_proxy()
+  // The road is the base's: the account service's socket beside its port where one answers here.
+  let http = bmo_app_transport::apply(HttpClient::builder().no_proxy(), &service.address)
     .build()
     .map_err(|why| format!("no HTTP client: {why}"))?;
   let mut declared = vec![];

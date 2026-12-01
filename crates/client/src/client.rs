@@ -67,8 +67,13 @@ impl BrainClient {
     if base.cannot_be_a_base() {
       return Err(format!("{base} is no base address"));
     }
+    // The road is the base's: the brain's socket where one answers beside the port of its address on
+    // this machine, the address itself everywhere else.
+    let http = bmo_app_transport::apply(Client::builder(), base.as_str())
+      .build()
+      .map_err(|why| format!("no HTTP client: {why}"))?;
     Ok(Self {
-      http: Client::new(),
+      http,
       base,
       token: token.into(),
     })

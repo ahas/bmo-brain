@@ -172,7 +172,8 @@ async fn serve(config: &Config) -> Result<(), String> {
     console,
     stopping,
   };
-  let served = axum::serve(listener, router(brain))
+  // Both roads answer this router: the address configured, and the machine's socket beside its port.
+  let served = bmo_app_transport::serving(listener, router(brain))
     .with_graceful_shutdown(async move {
       stopped().await;
       let _ = raise.send(true);
