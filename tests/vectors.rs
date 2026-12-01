@@ -204,10 +204,6 @@ const UNKNOWN_PAUSE_CEILING: u64 = 240_000;
 /// The milliseconds the clock is carried on at a time.
 const STEP: u64 = 10;
 
-/// How far past its pause a look may be read at: the clock moves in steps, and a look stands only once the
-/// embedder has been through its reading of the store and the ask itself. A look never stands early.
-const LOOK_STANDS_FOR: u64 = 8_000;
-
 /// The most virtual time a test carries the clock while waiting for a look: far past every pause these tests
 /// name, and nothing on the real clock.
 const LOOKS_STAND_FOR: u64 = 3_000_000;
@@ -657,6 +653,13 @@ async fn while_the_gateway_does_not_know_the_model_a_search_asks_it_nothing_and_
   assert_eq!(gateway.gate.asks.load(Ordering::SeqCst), asked + 1);
   assert_eq!(served.store.vectors.unknown_model_pause(), Duration::from_millis(UNKNOWN_PAUSE * 2));
 
+  // Each further answer doubles the pause until it reaches the ceiling the configuration names, and stands
+  // there: the growing bounds the gateway, it does not overwhelm it.
+  assert!(matches!(served.store.embed_backlog().await, Err(EmbedFailure::UnknownModel(_))));
+  assert_eq!(served.store.vectors.unknown_model_pause(), Duration::from_millis(UNKNOWN_PAUSE_CEILING));
+  assert!(matches!(served.store.embed_backlog().await, Err(EmbedFailure::UnknownModel(_))));
+  assert_eq!(served.store.vectors.unknown_model_pause(), Duration::from_millis(UNKNOWN_PAUSE_CEILING));
+
   // The gateway holds the model again: the answer that carries vectors ends the state and fills the row.
   gateway.holds_the_model();
   assert_eq!(served.store.embed_backlog().await, Ok(1));
@@ -679,8 +682,11 @@ async fn while_the_gateway_does_not_know_the_model_a_search_asks_it_nothing_and_
 
 #[tokio::test(start_paused = true)]
 async fn a_model_the_gateway_does_not_know_waits_the_long_pause_and_no_write_shortens_it() {
-  // The clock moves only where this test moves it, and every look is read at the time it stood for: no pause
-  // of the configuration is waited on the real clock.
+  // The runtime's clock stands still and moves only where this test carries it: no pause of the configuration
+  // is waited on the real clock, and none is measured by it. A look never stands before its pause has run
+  // out, and the held clock makes that a bound which holds however busy the machine is. How far past its pause
+  // a look does stand is the store's reading of the rows and the ask itself, which the clock carries on while
+  // those wait, so this test reads it nowhere; that one look and no more comes per pause is read as a count.
   let held = HeldClock::held();
   let gateway = Gateway::new().await;
   gateway.holds_no_model();
@@ -697,17 +703,21 @@ async fn a_model_the_gateway_does_not_know_waits_the_long_pause_and_no_write_sho
   let dog = client.memory_add(brain, &memory("The dog sleeps.")).await.unwrap();
   gateway.looked(1).await;
 
-  // A further write wakes the embedder, and the state's pause runs out all the same. The looks go on standing
-  // at the pause the state opens with, at its double, and at the ceiling it stops at: one look per pause, no
-  // wake cutting one short, and no flood between them.
+  // A further write wakes the embedder while the first pause runs. The looks go on standing one per pause: at
+  // the pause the state opens with, at its double, and at the ceiling it stops at. None of them stands before
+  // the pause it waits for, so the write cut none of them short, and none of them stands beside a pause, so the
+  // wake asked the gateway nothing at all.
   let car = client.memory_add(brain, &memory("The car is red.")).await.unwrap();
-  gateway.looked(5).await;
-  let pauses = [UNKNOWN_PAUSE, UNKNOWN_PAUSE * 2, UNKNOWN_PAUSE_CEILING, UNKNOWN_PAUSE_CEILING];
-  for (due, stood) in pauses.iter().zip(gateway.pauses()) {
+  let waits = [UNKNOWN_PAUSE, UNKNOWN_PAUSE * 2, UNKNOWN_PAUSE_CEILING, UNKNOWN_PAUSE_CEILING];
+  for (look, pause) in waits.iter().enumerate() {
+    gateway.looked(look + 2).await;
+    let stood = *gateway.pauses().last().expect("the gateway has been looked at twice");
     assert!(
-      *due <= stood && stood <= *due + LOOK_STANDS_FOR,
-      "a look stood {stood}ms after the last, where one of {due}ms was due and none earlier"
+      stood >= *pause,
+      "a look stood {stood}ms after the last, where none earlier than {pause}ms was due"
     );
+    let asks = gateway.gate.asks.load(Ordering::SeqCst);
+    assert_eq!(asks, look + 2, "one look per pause was due, the gateway was looked at {asks} times");
   }
 
   // The model is registered while a pause runs: no restart is needed, the next look ends the state and fills
