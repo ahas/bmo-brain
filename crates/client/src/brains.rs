@@ -127,6 +127,43 @@ pub struct Removed {
   pub removed: BrainsHeld,
 }
 
+/// A room whose number changed, and how its messages' numbers changed with it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoomMove {
+  pub from_room_id: i64,
+  pub to_room_id: i64,
+  /// One entry for each number that changed, no `from` twice; a number not listed keeps its value.
+  pub messages: Vec<MessageMove>,
+}
+
+/// One message's number before a room's move and after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageMove {
+  pub from: i64,
+  pub to: i64,
+}
+
+/// What a room's move changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMoved {
+  pub moved: RoomRows,
+}
+
+/// The rows a room's move changed, by kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomRows {
+  /// The room's subjects, renamed or merged into the one standing for the new number.
+  pub subjects: i64,
+  /// The merged subjects' links.
+  pub subject_links: i64,
+  /// The memories whose labels named the room.
+  pub memories: i64,
+}
+
 /// The company an organisation unit's removal names.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

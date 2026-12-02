@@ -744,6 +744,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/room-moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move a room whose number changed, in every brain: its subject and the labels naming it or its messages; zeros where nothing names the old number. */
+        post: operations["moveRoom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1436,6 +1453,13 @@ export interface components {
              */
             validFrom?: number | null;
         };
+        /** @description One message's number before a room's move and after it. */
+        MessageMove: {
+            /** Format: int64 */
+            from: number;
+            /** Format: int64 */
+            to: number;
+        };
         /** @description A brain to make. */
         NewBrain: {
             accountKey: string;
@@ -1644,6 +1668,37 @@ export interface components {
          * @enum {string}
          */
         Role: "administrator" | "member";
+        /** @description A room whose number changed, and how its messages' numbers changed with it. */
+        RoomMove: {
+            /** Format: int64 */
+            fromRoomId: number;
+            /** @description One entry for each number that changed, no `from` twice; a number not listed keeps its value. */
+            messages: components["schemas"]["MessageMove"][];
+            /** Format: int64 */
+            toRoomId: number;
+        };
+        /** @description What a room's move changed. */
+        RoomMoved: {
+            moved: components["schemas"]["RoomRows"];
+        };
+        /** @description The rows a room's move changed, by kind. */
+        RoomRows: {
+            /**
+             * Format: int64
+             * @description The memories whose labels named the room.
+             */
+            memories: number;
+            /**
+             * Format: int64
+             * @description The merged subjects' links.
+             */
+            subjectLinks: number;
+            /**
+             * Format: int64
+             * @description The room's subjects, renamed or merged into the one standing for the new number.
+             */
+            subjects: number;
+        };
         /** @description The rules, key by key as the configuration writes them. */
         Rules: {
             /**
@@ -3736,6 +3791,33 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    moveRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomMove"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomMoved"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
 }

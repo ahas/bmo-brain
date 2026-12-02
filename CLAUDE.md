@@ -17,8 +17,9 @@ rules it keeps.
   route, event, tool and code; `docs/openapi.json` is generated from the code (`bmo-brain openapi`) and a
   test fails where they differ. - **It knows nothing of its callers.** A caller's meaning stays in the keys
   it gives, an account's, an agent's, a subject's, and in `labels` and `<role>Name` fields, which the brain
-  never reads, and no route, field, tool, schema, document or test names a particular agent, owner, host or
-  caller, or anything only one caller uses.
+  never reads but to rename a room whose number changed (`docs/boundary-api.md`, 「Moving a room」), and
+  no route, field, tool, schema, document or test names a particular agent, owner, host or caller, or anything
+  only one caller uses.
 - **No `bmo-*` dependency but the base libraries** `bmo-app-transport`, `bmo-chat`, `bmo-chat-client`
   and `bmo-ui`, and this repository's own crates. Another unit is reached over HTTP on the road the
   transport gives it. `tests/repository.rs` fails on any other.

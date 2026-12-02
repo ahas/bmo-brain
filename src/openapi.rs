@@ -19,6 +19,7 @@ use bmo_brain_client::{
 };
 use bmo_brain_client::{Declaration, Declared, Holder, HoldersQuery, WithdrawalCounts, Withdrawn};
 use bmo_brain_client::{OrgUnitQuery, RemovalCounts, Removed};
+use bmo_brain_client::{RoomMove, RoomMoved};
 use schemars::generate::{SchemaGenerator, SchemaSettings};
 use schemars::{JsonSchema, Schema};
 use serde_json::{Map, Value, json};
@@ -317,6 +318,19 @@ fn brain_routes(g: &mut SchemaGenerator) -> Vec<Route> {
       raw_body: None,
       answers: vec![(200, json_answer::<Removed>(g))],
       codes: vec![BadRequest, Conflict],
+    },
+    Route {
+      method: "post",
+      path: "/room-moves",
+      id: "moveRoom",
+      tag: "brains",
+      summary: "Move a room whose number changed, in every brain: its subject and the labels naming it or its \
+        messages; zeros where nothing names the old number.",
+      parameters: vec![],
+      body: body::<RoomMove>(g),
+      raw_body: None,
+      answers: vec![(200, json_answer::<RoomMoved>(g))],
+      codes: vec![BadRequest],
     },
     Route {
       method: "post",

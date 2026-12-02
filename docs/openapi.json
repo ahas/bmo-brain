@@ -1778,6 +1778,25 @@
         ],
         "type": "object"
       },
+      "MessageMove": {
+        "additionalProperties": false,
+        "description": "One message's number before a room's move and after it.",
+        "properties": {
+          "from": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "to": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "NewBrain": {
         "description": "A brain to make.",
         "properties": {
@@ -2311,6 +2330,71 @@
           "member"
         ],
         "type": "string"
+      },
+      "RoomMove": {
+        "additionalProperties": false,
+        "description": "A room whose number changed, and how its messages' numbers changed with it.",
+        "properties": {
+          "fromRoomId": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "messages": {
+            "description": "One entry for each number that changed, no `from` twice; a number not listed keeps its value.",
+            "items": {
+              "$ref": "#/components/schemas/MessageMove"
+            },
+            "type": "array"
+          },
+          "toRoomId": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fromRoomId",
+          "toRoomId",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "RoomMoved": {
+        "description": "What a room's move changed.",
+        "properties": {
+          "moved": {
+            "$ref": "#/components/schemas/RoomRows"
+          }
+        },
+        "required": [
+          "moved"
+        ],
+        "type": "object"
+      },
+      "RoomRows": {
+        "description": "The rows a room's move changed, by kind.",
+        "properties": {
+          "memories": {
+            "description": "The memories whose labels named the room.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "subjectLinks": {
+            "description": "The merged subjects' links.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "subjects": {
+            "description": "The room's subjects, renamed or merged into the one standing for the new number.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subjects",
+          "subjectLinks",
+          "memories"
+        ],
+        "type": "object"
       },
       "Rules": {
         "additionalProperties": false,
@@ -6907,6 +6991,52 @@
           "unauthorized",
           "forbidden",
           "conflict"
+        ],
+        "x-console": "closed"
+      }
+    },
+    "/room-moves": {
+      "post": {
+        "operationId": "moveRoom",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomMoved"
+                }
+              }
+            },
+            "description": "Answered."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Move a room whose number changed, in every brain: its subject and the labels naming it or its messages; zeros where nothing names the old number.",
+        "tags": [
+          "brains"
+        ],
+        "x-codes": [
+          "bad-request",
+          "unauthorized",
+          "forbidden"
         ],
         "x-console": "closed"
       }

@@ -3,7 +3,7 @@
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
@@ -17,6 +17,7 @@ use bmo_brain_client::{
 };
 use bmo_brain_client::{BrainKind, OrgUnitQuery, RemovalCounts, Removed};
 use bmo_brain_client::{Declaration, Holder, HoldersQuery, WithdrawalCounts, Withdrawn};
+use bmo_brain_client::{RoomMove, RoomMoved};
 
 use super::{Answer, Body, Brain, Key, Query};
 
@@ -89,6 +90,15 @@ async fn org_unit_remove(
 ) -> Answer<Json<Removed>> {
   Ok(Json(Removed {
     removed: brain.store.brains_let_go(BrainKind::Org, &query.company, Some(&unit)).await?,
+  }))
+}
+
+/// The most bytes a room's move takes, so a room of many messages is moved in one call.
+const ROOM_MOVE_MOST: usize = 16 * 1024 * 1024;
+
+async fn room_move(State(brain): State<Brain>, Body(body): Body<RoomMove>) -> Answer<Json<RoomMoved>> {
+  Ok(Json(RoomMoved {
+    moved: brain.store.room_move(&body).await?,
   }))
 }
 
@@ -398,6 +408,7 @@ pub fn routes() -> Router<Brain> {
     .route("/accounts/{accountKey}", delete(account_remove))
     .route("/org-units/{unitKey}/removal", get(org_unit_removal))
     .route("/org-units/{unitKey}", delete(org_unit_remove))
+    .route("/room-moves", post(room_move).layer(DefaultBodyLimit::max(ROOM_MOVE_MOST)))
     .route("/declarations", get(holders).post(declare))
     .route("/holders/{holderKey}/removal", get(holder_removal))
     .route("/holders/{holderKey}", delete(holder_withdraw))

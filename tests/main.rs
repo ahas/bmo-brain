@@ -20,6 +20,7 @@ mod recall;
 mod removals;
 mod repository;
 mod road;
+mod rooms;
 mod screen;
 mod sheets;
 mod sleep;

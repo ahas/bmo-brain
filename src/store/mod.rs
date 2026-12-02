@@ -14,6 +14,7 @@ pub mod learning;
 pub mod misses;
 pub mod orgs;
 pub mod recall;
+pub mod rooms;
 pub mod rules;
 pub mod sheets;
 pub mod tallies;

@@ -18,9 +18,9 @@ facts about them.
 
 - **One table of memories, with a type on each row.** Episodes, facts, situation rules, persona pieces and
   the rest are values of `type`, never tables of their own. No table stands for one feature.
-- **A fact is one row, and a change is a new row.** A row is never deleted and never edited in place. A
-  correction writes a new version that supersedes the old one, and a fact that no longer holds is closed and
-  hidden, with the moment it stopped holding. Who changed what, and when, is read off the versions.
+- **A fact is one row, and a change is a new row.** A row is never deleted and its words are never edited in
+  place. A correction writes a new version that supersedes the old one, and a fact that no longer holds is closed
+  and hidden, with the moment it stopped holding. Who changed what, and when, is read off the versions.
 - **The agent writes its memories as it reads.** The chat agent, the supervisor of its rooms, reads every message
   of them anyway, so it decides at that moment what the brain learns and writes it through the brain's tools; the
   discipline of a turn is a short text the brain ships and the agent's system prompt carries, and how each kind
@@ -544,6 +544,11 @@ judged on the brain's own record.
 - **A room is a subject** of type `room`, keyed by the room's id. What an agent knows about a room is
   memories
   linked to it.
+- **A room's number can change,** and the brain then renames the room wherever it is named by number, in every brain
+  at once (`docs/boundary-api.md`, 「Moving a room」): its subject's key, and the labels of memories that name the
+  room, the room's path or one of its messages. It is the one act that changes rows where they stand and that reads
+  a label's meaning, since the room is the same room and no memory's words changed. A person keyed by the same
+  number is another subject and is left alone.
 - **A room's rules are memories of type `rule`** linked to the room's subject, each with its `key` the
   caller's rule id and its grantee among its subjects. Revoking a rule invalidates it. A rule reaches a turn
   when it is selected for it (「Recall」); none stands on every turn.

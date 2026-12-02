@@ -18,7 +18,7 @@ changes; a brain moves in and out as a brain file. The brain never executes and 
   belongs to one brain and is reached under its id.
 - **Nothing is held outside a brain** (`docs/design.md`, 「What the brain holds besides brains」). A
   memory's `key` and `labels` and a subject's `type` and `key` are the caller's; the brain gives none of them
-  a meaning.
+  a meaning, but that a room's move renames the room where they name it (「Moving a room」).
 - **Its clock is the one thing the brain acts on by itself:** it prunes the event window.
 
 ## Configuration
@@ -108,7 +108,7 @@ events as a page instead.
 | `brain.deleted` | a brain is let go of | `{"id"}` |
 | `brain.injected` | a brain file was read into a brain | what the injection came to |
 | `subject.created` | a subject is made | the subject |
-| `subject.changed` | a subject's description changes | the subject |
+| `subject.changed` | a subject's description changes, or its key or the memories linked to it by a room's move (「Moving a room」) | the subject |
 | `layer.changed` | a layer is added or changed | the layer |
 | `memory.written` | a version of a memory is written, first or superseding | the memory, its `supersedes` naming the rows it replaced; each replaced row's `memory.moved`, with its words and its `supersededBy`, stands just before it in the same transaction, so a reader sees the old and the new words without reading either row |
 | `memory.moved` | a memory's status moves | the memory |
@@ -154,6 +154,32 @@ A caller deleting an account or an organisation unit for good lets go of the bra
 `brains` counts the brains and `memories` every memory row they hold, each version a row. A removal is the same
 again where nothing stands: a second call answers zeros, so a removal broken half-way is finished by calling again.
 An org brain's removal never reaches the base, whose keys are refused.
+
+### Moving a room
+
+A room whose number changed is moved in every brain, of either kind, with one call (`docs/design.md`, 「Rooms,
+people and rules」). It takes the service's token alone; the console's is answered 403 `forbidden`.
+
+| Route | Does | Answers |
+|---|---|---|
+| `POST /room-moves` | `fromRoomId`, `toRoomId`, `messages` (each `from` and `to`, how the room's message numbers changed; a number not listed keeps its value): everything naming the room `fromRoomId` names `toRoomId` | 200, `{"moved": {"subjects", "subjectLinks", "memories"}}`; 400 `bad-request` where the two rooms are one or `messages` gives one `from` twice |
+
+- **`subjects`** counts the subjects of type `room` keyed `fromRoomId`. Each takes `toRoomId` as its key and keeps
+  its `id`, or, where its brain holds that room's subject already, is merged into it and goes.
+- **`subjectLinks`** counts the links of the merged subjects, each now the standing subject's, one a memory. The
+  standing subject keeps its description, and takes the other's where it has none.
+- **`memories`** counts the memories, every version of any status, whose labels changed: `room` and
+  `chat_id` where the whole value is the room's number, kept a string or a number as it was; `path` where it
+  begins `rooms/<fromRoomId>/`, that beginning alone; `scope` where the whole value is
+  `[chat:<fromRoomId>]`; and `message_id`, by `messages`, where the memory's `chat_id` is the room. No other
+  label changes, nor a memory's `key` or words.
+- **A person is never moved.** A person's subject keyed by the same number stays as it is.
+- **It is one transaction,** and called again it changes nothing and answers zeros. Where the new room had nothing
+  of its own, the call with the rooms changed about and each pair of `messages` turned round puts everything back; a
+  merge is not undone.
+- **Each brain whose subject moved is told** by one `subject.changed`, of the subject that now stands for the room.
+  The memories are told by no event of their own.
+- The body is at most 16 MiB.
 
 ### Declarations and holders
 

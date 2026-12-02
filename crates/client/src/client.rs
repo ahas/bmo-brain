@@ -14,6 +14,7 @@ use crate::brains::{
 };
 use crate::brains::{Declaration, Declared, Holder, HoldersQuery, WithdrawalCounts, Withdrawn};
 use crate::brains::{OrgUnitQuery, RemovalCounts, Removed};
+use crate::brains::{RoomMove, RoomMoved};
 use crate::wire::{Event, EventsQuery, Health, Page, WireError};
 
 /// What a call came to short of the route's answer.
@@ -199,6 +200,11 @@ impl BrainClient {
       company: company_key.to_owned(),
     };
     Self::answered(self.request(Method::DELETE, &["org-units", unit_key]).query(&query)).await
+  }
+
+  /// `POST /room-moves`
+  pub async fn room_move(&self, body: &RoomMove) -> Answer<RoomMoved> {
+    Self::answered(self.send(Method::POST, &["room-moves"], body)).await
   }
 
   /// `POST /declarations`
