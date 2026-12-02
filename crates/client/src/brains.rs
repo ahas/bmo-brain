@@ -1077,7 +1077,7 @@ pub struct Rules {
   pub vector_candidates: i64,
   /// The rank offset `k` of Reciprocal Rank Fusion.
   pub rrf_k: f64,
-  /// The weight `λ` recall's selection gives a row's relevance against its overlap with the rows already in.
+  /// The weight, lambda, recall's selection gives a row's relevance against its overlap with the rows already in.
   pub mmr_lambda: f64,
   /// The most rows one subject fills in the searched part of a block.
   pub subject_cap: i64,

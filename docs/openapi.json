@@ -2468,7 +2468,7 @@
           },
           "mmr_lambda": {
             "default": 0.7,
-            "description": "The weight `λ` recall's selection gives a row's relevance against its overlap with the rows already in.",
+            "description": "The weight, lambda, recall's selection gives a row's relevance against its overlap with the rows already in.",
             "format": "double",
             "type": "number"
           },

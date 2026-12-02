@@ -26,6 +26,8 @@ dir = "tools"
 
 [check]
 quick = ["layout", "dependencies", "cargo-profile", "shared-versions"]
+# The lines of another language a test gives as its input: the words the console reads and the memories the vectors sort.
+korean_ledger = "korean-ledger.json"
 base_libraries = ["bmo-app-transport", "bmo-chat", "bmo-chat-client", "bmo-ui"]
 
 # The repository whose root holds the shared versions the manifests and the lock hold to.

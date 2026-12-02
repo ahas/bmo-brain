@@ -1770,7 +1770,7 @@ export interface components {
             misses_kept: number;
             /**
              * Format: double
-             * @description The weight `λ` recall's selection gives a row's relevance against its overlap with the rows already in.
+             * @description The weight, lambda, recall's selection gives a row's relevance against its overlap with the rows already in.
              * @default 0.7
              */
             mmr_lambda: number;
