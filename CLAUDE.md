@@ -11,15 +11,8 @@ rules it keeps.
 
 ## Rules
 
-- **`docs/` is canonical.** Read the document covering a change before changing code. A change that would
-  make it wrong or incomplete repairs it first, stating what is true now, and the code is then written to
-  match. `docs/design.md` states the shape and the rules of the brain; `docs/boundary-api.md` states every
-  route, event, tool and code; `docs/openapi.json` is generated from the code (`bmo-brain openapi`) and a
-  test fails where they differ. - **It knows nothing of its callers.** A caller's meaning stays in the keys
-  it gives, an account's, an agent's, a subject's, and in `labels` and `<role>Name` fields, which the brain
-  never reads but to rename a room whose number changed (`docs/boundary-api.md`, 「Moving a room」), and
-  no route, field, tool, schema, document or test names a particular agent, owner, host or caller, or anything
-  only one caller uses.
+- **A document is optional.** Where one is written, it states concise structural facts and goals only, as
+  "feature A works through B"; an existing one that says far more may be cut down to that.
 - **No `bmo-*` dependency but the base libraries** `bmo-app-transport`, `bmo-chat`, `bmo-chat-client`
   and `bmo-ui`, and this repository's own crates. Another unit is reached over HTTP on the road the
   transport gives it. `tests/repository.rs` fails on any other.
@@ -34,7 +27,6 @@ rules it keeps.
   service's own tests are in the root `tests/`. No test module sits in `src/`.
 - **No directory named after its parent** (no `x/x`), and **only Cargo manifests at the root**: the root
   `Cargo.toml` is the workspace and also the service's package.
-- **Documents state what is true now**: no change history, no quoted source and no file-and-line pins.
 
 ## Checks
 
