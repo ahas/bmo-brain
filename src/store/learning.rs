@@ -5,16 +5,18 @@ use bmo_brain_client::{
   Labels, Learned, Learning, Memory, MemoryMove, MemoryStatus, MemoryVersion, NewMemory, SimilarAsk,
   SubjectKey,
 };
+use std::collections::BTreeSet;
+
 use sqlx::PgConnection;
 
 use super::brains::{brain_of, given};
 use super::misses::Asked;
 use super::orgs::{PROPOSAL, heads_only, judged_by_keys, proposes};
-use super::recall::Cues;
+use super::recall::{Cues, cue_order};
 use super::sheets::written_type;
 use super::vectors::fuse;
 use super::versions::{HELD_AT, MEMORY_COLUMNS, MemoryRow};
-use super::words::{index_words, stems};
+use super::words::{index_words, stems, widened};
 use super::{Fault, Held, Store, now};
 
 /// How many likes the judgement reads where the ask names no limit, and at most.
@@ -23,6 +25,9 @@ const SIMILAR_MOST: i64 = 50;
 
 /// The types a candidate is never compared against.
 const UNCOMPARED: [&str; 2] = ["episode", "persona"];
+
+/// The most rows a candidate's words read before scoring.
+const ALIKE_MOST: i64 = 500;
 
 /// The ids of the subjects these keys name, where they stand.
 async fn standing_subjects(conn: &mut PgConnection, brain_id: i64, named: &[SubjectKey]) -> Held<Vec<i64>> {
@@ -66,38 +71,13 @@ impl Store {
       return Ok(vec![]);
     }
     index_words(&mut conn, brain_id).await?;
-    let cue_stems: Vec<String> = asked.iter().cloned().collect();
     // The live rows, or those that held at the moment asked for.
     let held = match ask.as_of {
       Some(at) => HELD_AT.replace("$AT", &at.to_string()),
       None => "status = 'active'".to_owned(),
     };
-    let rows: Vec<MemoryRow> = sqlx::query_as(&format!(
-      "SELECT {MEMORY_COLUMNS} FROM memories WHERE brain_id = $1 AND {held} AND NOT (type = ANY($2)) \
-       AND (words && $3 OR id IN (SELECT memory_id FROM memory_subjects WHERE subject_id = ANY($4))) \
-       ORDER BY id DESC LIMIT 500"
-    ))
-    .bind(brain_id)
-    .bind(UNCOMPARED.map(str::to_owned).to_vec())
-    .bind(&cue_stems)
-    .bind(&subject_ids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let members = self.members(&mut conn, rows).await?;
-    let cues = Cues::read(&mut conn, brain_id, &subject_ids, &asked).await?;
-    let mut scored: Vec<(f64, Memory)> = members
-      .into_iter()
-      .filter_map(|memory| {
-        let mine = stems(&memory.text);
-        let subjects: Vec<i64> = memory.subjects.iter().map(|subject| subject.id).collect();
-        cues
-          .reaches(&subjects, &mine)
-          .then(|| (cues.relevance(&self.rules, &subjects, &mine), memory))
-      })
-      .collect();
-    scored
-      .sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.id.cmp(&a.1.id)));
-    let word_list: Vec<(i64, f64)> =
+    let scored = self.alike_by_words(&mut conn, brain_id, &held, &subject_ids, &asked).await?;
+    let mut word_list: Vec<(i64, f64)> =
       scored.iter().map(|(relevance, memory)| (memory.id, *relevance)).collect();
     let mut rows_by_id: std::collections::HashMap<i64, Memory> =
       scored.into_iter().map(|(_, memory)| (memory.id, memory)).collect();
@@ -130,6 +110,17 @@ impl Store {
         }
       }
     }
+    // Where neither words nor meaning found a row, the stems are widened to the brain's stems that share their
+    // beginning, and the words are asked once more (「Recall」).
+    if rows_by_id.is_empty() {
+      let wider = widened(&mut conn, brain_id, &asked).await?;
+      if !wider.is_empty() {
+        let cue_stems: BTreeSet<String> = asked.iter().cloned().chain(wider).collect();
+        let scored = self.alike_by_words(&mut conn, brain_id, &held, &subject_ids, &cue_stems).await?;
+        word_list = scored.iter().map(|(relevance, memory)| (memory.id, *relevance)).collect();
+        rows_by_id = scored.into_iter().map(|(_, memory)| (memory.id, memory)).collect();
+      }
+    }
     let fused = fuse(&[&word_list, &vector_list], self.rules.rrf_k);
     let mut ranked: Vec<(f64, Memory)> = rows_by_id
       .into_values()
@@ -143,6 +134,49 @@ impl Store {
       .await?;
     self.commit(conn).await?;
     Ok(found)
+  }
+
+  /// The rows a candidate's stems and subjects reach among those the reading holds, with the relevance recall
+  /// reckons with them as the cues, highest first: read in the cues' order up to the cap, never by age.
+  async fn alike_by_words(
+    &self,
+    conn: &mut PgConnection,
+    brain_id: i64,
+    held: &str,
+    subject_ids: &[i64],
+    asked: &BTreeSet<String>,
+  ) -> Held<Vec<(f64, Memory)>> {
+    let cues = Cues::read(conn, brain_id, subject_ids, asked).await?;
+    let (cue_stems, stem_weights) = cues.stem_weights();
+    let (cue_subjects, subject_weights) = cues.subject_weights();
+    let rows: Vec<MemoryRow> = sqlx::query_as(&format!(
+      "SELECT {MEMORY_COLUMNS} FROM memories WHERE brain_id = $1 AND {held} AND NOT (type = ANY($2)) \
+       AND (words && $3 OR id IN (SELECT memory_id FROM memory_subjects WHERE subject_id = ANY($4))) \
+       ORDER BY {} LIMIT {ALIKE_MOST}",
+      cue_order(3, 5, 4, 6)
+    ))
+    .bind(brain_id)
+    .bind(UNCOMPARED.map(str::to_owned).to_vec())
+    .bind(&cue_stems)
+    .bind(&cue_subjects)
+    .bind(&stem_weights)
+    .bind(&subject_weights)
+    .fetch_all(&mut *conn)
+    .await?;
+    let members = self.members(conn, rows).await?;
+    let mut scored: Vec<(f64, Memory)> = members
+      .into_iter()
+      .filter_map(|memory| {
+        let mine = stems(&memory.text);
+        let subjects: Vec<i64> = memory.subjects.iter().map(|subject| subject.id).collect();
+        cues
+          .reaches(&subjects, &mine)
+          .then(|| (cues.relevance(&self.rules, &subjects, &mine), memory))
+      })
+      .collect();
+    scored
+      .sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.id.cmp(&a.1.id)));
+    Ok(scored)
   }
 
   /// A learning applied whole: the memories it confirms confirmed; the one it strengthens given a new

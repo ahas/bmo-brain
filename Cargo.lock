@@ -237,10 +237,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmo-app-transport"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "libc",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
 name = "bmo-brain"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "bmo-app-transport",
  "bmo-brain-client",
  "chrono",
  "clap",
@@ -264,6 +275,7 @@ dependencies = [
 name = "bmo-brain-client"
 version = "0.0.0"
 dependencies = [
+ "bmo-app-transport",
  "reqwest",
  "schemars",
  "serde",

@@ -376,7 +376,8 @@ a block and a list of what it chose.
   reaches none.
 - **The searched part's candidates** are the live rows a cue reaches, about a subject the turn names or
   holding one of its stems, and the rows whose recall condition the turn says. Nothing drops a candidate for
-  its age or its disuse.
+  its age or its disuse: where more rows match than the cap reads, the rows whose condition the turn may say
+  come first, then the rows holding the heaviest cues, each cue weighing ln(N / fan_j), then importance.
 - **Relevance** is how strongly the turn's cues point at a row, after ACT-R's spreading activation:
 
       relevance_i = Σ_j  W_j · (S − ln fan_j)
@@ -386,7 +387,8 @@ a block and a list of what it chose.
   live memories in the brain at the recall. Each matched cue so gives (1 / J) · ln(N / fan_j), its inverse
   document frequency, never below zero: a cue few memories share points at them strongly, one nearly every
   memory shares points at them hardly at all, and a row matching more of the turn's cues stands above one
-  matching fewer of them. Relevance goes one hop, from a cue to the memories linked to it.
+  matching fewer of them. A cue's relevance goes one hop, from a cue to the memories linked to it; the
+  spreading below carries it further.
 - **A stem weighs less in a long row,** after BM25's term weight with the term frequency taken as one
   (Robertson and Zaragoza 2009). A matched stem cue gives
 
@@ -409,6 +411,20 @@ a block and a list of what it chose.
   being `rrf_k` and a rank counted from one and shared by the rows of equal relevance or equal cosine, so a
   row high in both lists stands above one high in one alone, and rows a list cannot tell apart stay equal.
   Where no vector list stands, the turn's words not embedded, the fused order is the relevance order.
+- **Spreading crosses subject links.** A row about two subjects links them, so the subject links are the
+  brain's graph and no other edge is kept. From the candidates, the `hop_seeds` strongest, each carrying its
+  relevance or, found by meaning alone, its cosine times ln N, whichever is greater, a step crosses every
+  subject they are about that the turn does not name and that at most `hop_fan_most` live rows are about, and
+  reaches the live rows of the searched types about it. A subject carries the strongest activation of the
+  seeds about it times `hop_decay` times ln(N / fan) / ln N, so a subject nearly every row is about carries
+  next to nothing; a row reached takes the sum of what its crossed subjects carry, added to what its own cues
+  give it, and stands in the word list as a row the cues reach. A step keeps its `hop_candidates` strongest, by
+  activation, then importance, never by use, and the next step spreads from them, up to `hop_steps` steps.
+- **A search that finds nothing is widened once.** Where neither the cues, the vectors nor the spreading found
+  a candidate, each of the turn's stems is widened to the brain's stems sharing its beginning: at least two
+  characters for a stem holding a letter beyond ASCII and four for an ASCII one, and all of the shorter stem
+  but at most its last two characters, the ending or particle its form adds. The search by cues and the
+  spreading then run again with those stems as cues besides. A similar ask is widened the same way.
 - **The order** of the candidates is the fused score, highest first; between equal scores importance, highest
   first; then the latest use, a row never used after the used ones (「Use」). Nothing is normalised or
   weighed against anything else.
@@ -494,14 +510,16 @@ A memory is also searched by its meaning, as a vector its text is embedded into,
 The brain counts how often a search by words finds nothing, so whether a search by meaning is worth adding is
 judged on the brain's own record.
 
-- **An ask by words is a similar ask** (the candidate's text) **or an explicit read by words** (a memory list
-  by `q`, its first page, recording uses). Each one counts as an ask of its brain, and one that answers no row
-  counts as a miss too; an ask with no words at all counts as neither.
+- **An ask by words is a recall** (the turn's words, where it records uses), **a similar ask** (the
+  candidate's text) **or an explicit read by words** (a memory list by `q`, its first page, recording uses).
+  Each one counts as an ask of its brain, and one that answers no row counts as a miss too, a recall's
+  searched part and a similar ask only once the widened search (「Recall」) found nothing either; an ask with no
+  words at all counts as neither.
 - **A miss is kept as a row of its brain:** the moment, the words as asked, the stems they became
   (「Recall」), and which ask it was. A brain keeps its newest misses, at most `misses_kept` of them; the counts
   of asks and misses are kept whole.
-- **The record is read, never acted on:** the misses are listed newest first, and the health answer carries
-  each brain's asks and misses. Nothing the brain hands out changes by them.
+- **The record is read:** the misses are listed newest first, and the health answer carries each brain's asks
+  and misses. A search is widened before its miss is kept, never by a kept miss later.
 
 ## Persona and lore
 

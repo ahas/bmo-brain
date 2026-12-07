@@ -241,3 +241,52 @@ pub(crate) async fn index_words(conn: &mut PgConnection, brain_id: i64) -> Held<
   .await?;
   Ok(())
 }
+
+/// The fewest characters two stems share at their beginning for a search to be widened from one to the other:
+/// two where a stem holds a letter beyond ASCII, whose scripts carry a word in few characters and join their
+/// endings and particles to it, four where it is ASCII alone, whose short beginnings begin too many words.
+fn least(stem: &str) -> usize {
+  if stem.is_ascii() { 4 } else { 2 }
+}
+
+/// Whether a search by one stem widens to another: the two share a beginning of at least the least for their
+/// script, which leaves out at most the last two characters of the shorter, the ending its form adds.
+fn widens_to(asked: &str, other: &str) -> bool {
+  let shared = asked.chars().zip(other.chars()).take_while(|(a, b)| a == b).count();
+  let shorter = asked.chars().count().min(other.chars().count());
+  shared >= least(asked).max(shorter.saturating_sub(2))
+}
+
+/// The stems of a brain's rows a search that found nothing is widened to (docs/design.md, 「Recall」): each one
+/// that shares its beginning with one of the asked stems as `widens_to` says, the asked stems themselves left
+/// out.
+pub(crate) async fn widened(
+  conn: &mut PgConnection,
+  brain_id: i64,
+  asked: &BTreeSet<String>,
+) -> Held<BTreeSet<String>> {
+  // A stem holds letters and digits alone, so no character of it means anything to LIKE.
+  let beginnings: Vec<String> = asked
+    .iter()
+    .filter_map(|stem| {
+      let least = least(stem);
+      (stem.chars().count() >= least).then(|| format!("{}%", stem.chars().take(least).collect::<String>()))
+    })
+    .collect();
+  if beginnings.is_empty() {
+    return Ok(BTreeSet::new());
+  }
+  let found: Vec<String> = sqlx::query_scalar(
+    "SELECT DISTINCT stem FROM memories, UNNEST(words) AS stem WHERE brain_id = $1 AND stem LIKE ANY($2)",
+  )
+  .bind(brain_id)
+  .bind(&beginnings)
+  .fetch_all(&mut *conn)
+  .await?;
+  Ok(
+    found
+      .into_iter()
+      .filter(|stem| !asked.contains(stem) && asked.iter().any(|one| widens_to(one, stem)))
+      .collect(),
+  )
+}

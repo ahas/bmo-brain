@@ -9,11 +9,13 @@ use bmo_brain_client::{
 use sqlx::PgConnection;
 
 use super::brains::{brain_of, event_scope, given};
+use super::misses::Asked;
 use super::rules::{Rules, tokens};
 use super::sheets::sheet_rows;
+use super::spread::Spreading;
 use super::vectors::fuse;
 use super::versions::{MEMORY_COLUMNS, MemoryRow};
-use super::words::{index_words, overlap, stems};
+use super::words::{index_words, overlap, stems, widened};
 use super::{Fault, Held, Store, now, publish};
 
 /// The types the searched part never offers: the persona goes into a prompt by its own route, and an episode
@@ -22,6 +24,20 @@ const UNSEARCHED: [&str; 2] = ["persona", "episode"];
 
 /// The most candidates the searched part reads before scoring.
 const CANDIDATES_MOST: i64 = 500;
+
+/// The order a search by cues reads its candidates in before the cap cuts them: the sum of the weights of the
+/// cues a row holds, its stems' and its subjects', highest first; then importance, then the id. Never the
+/// latest use, so a row long unused is not the first the cap leaves out (docs/design.md, 「Recall」). The
+/// arguments are the placeholders of the stem cues, their weights, the subject cues and theirs.
+pub(crate) fn cue_order(stems: u8, stem_weights: u8, subjects: u8, subject_weights: u8) -> String {
+  format!(
+    "COALESCE((SELECT SUM(c.w) FROM UNNEST(${stems}::text[], ${stem_weights}::float8[]) AS c (s, w) \
+     WHERE c.s = ANY(memories.words)), 0) \
+     + COALESCE((SELECT SUM(c.w) FROM memory_subjects ms \
+     JOIN UNNEST(${subjects}::bigint[], ${subject_weights}::float8[]) AS c (id, w) ON c.id = ms.subject_id \
+     WHERE ms.memory_id = memories.id), 0) DESC, importance DESC, id DESC"
+  )
+}
 
 /// The words of a text, lowercased, as a condition is matched by: runs of letters and digits.
 fn words(text: &str) -> BTreeSet<String> {
@@ -126,6 +142,27 @@ impl Cues {
     (self.live.max(1) as f64).ln()
   }
 
+  /// The number of the brain's live memories.
+  pub(crate) fn live(&self) -> i64 {
+    self.live
+  }
+
+  /// A cue's weight before the share of the attention: the log of the brain's live memories over its fan.
+  fn weight(&self, fan: i64) -> f64 {
+    let live = self.live.max(1);
+    (live as f64 / fan.clamp(1, live) as f64).ln()
+  }
+
+  /// The stem cues and their weights, in one order.
+  pub(crate) fn stem_weights(&self) -> (Vec<String>, Vec<f64>) {
+    self.stems.iter().map(|(stem, fan)| (stem.clone(), self.weight(*fan))).unzip()
+  }
+
+  /// The subject cues and their weights, in one order.
+  pub(crate) fn subject_weights(&self) -> (Vec<i64>, Vec<f64>) {
+    self.subjects.iter().map(|(id, fan)| (*id, self.weight(*fan))).unzip()
+  }
+
   /// The fans of the subject cues a memory about these subjects is linked to.
   fn subject_fans<'a>(&'a self, subjects: &'a [i64]) -> impl Iterator<Item = i64> + 'a {
     subjects.iter().filter_map(|id| self.subjects.get(id).copied())
@@ -150,8 +187,7 @@ impl Cues {
       return 0.0;
     }
     let share = 1.0 / count as f64;
-    let live = self.live.max(1);
-    let weight = |fan: i64| share * (live as f64 / fan.clamp(1, live) as f64).ln();
+    let weight = |fan: i64| share * self.weight(fan);
     let relative = if self.mean_length > 0.0 { stems.len() as f64 / self.mean_length } else { 1.0 };
     let length =
       (rules.bm25_k1 + 1.0) / (1.0 + rules.bm25_k1 * (1.0 - rules.bm25_b + rules.bm25_b * relative));
@@ -229,6 +265,101 @@ impl Store {
     }
   }
 
+  /// The rows a turn's cues reach, weighed: live rows of the searched types, not of the asking session's own
+  /// making and not in the core, holding one of the cues' stems, carrying a recall condition one of the turn's
+  /// words is in, or about a subject the cues name; read in the cues' order up to the cap, and kept where a cue
+  /// reaches them or the turn says their condition.
+  async fn reached(
+    &self,
+    conn: &mut PgConnection,
+    brain_id: i64,
+    opened_at: Option<i64>,
+    cues: &Cues,
+    asked: &BTreeSet<String>,
+    core_ids: &BTreeSet<i64>,
+  ) -> Held<Vec<Weighed>> {
+    let (cue_stems, stem_weights) = cues.stem_weights();
+    let (cue_subjects, subject_weights) = cues.subject_weights();
+    if cue_stems.is_empty() && asked.is_empty() && cue_subjects.is_empty() {
+      return Ok(Vec::new());
+    }
+    let patterns: Vec<String> = asked.iter().map(|word| super::holding(word)).collect();
+    // A row whose condition the turn may say comes first, the cap never cutting it for a row the cues reach.
+    let rows: Vec<MemoryRow> = sqlx::query_as(&format!(
+      "SELECT {MEMORY_COLUMNS} FROM memories WHERE brain_id = $1 AND status = 'active' \
+       AND NOT (type = ANY($2)) AND ($3::bigint IS NULL OR created_at <= $3) \
+       AND (words && $4 OR recall_condition ILIKE ANY($5) \
+            OR id IN (SELECT memory_id FROM memory_subjects WHERE subject_id = ANY($6))) \
+       ORDER BY COALESCE(recall_condition ILIKE ANY($5), false) DESC, {} LIMIT $9",
+      cue_order(4, 7, 6, 8)
+    ))
+    .bind(brain_id)
+    .bind(UNSEARCHED.map(str::to_owned).to_vec())
+    .bind(opened_at)
+    .bind(&cue_stems)
+    .bind(&patterns)
+    .bind(&cue_subjects)
+    .bind(&stem_weights)
+    .bind(&subject_weights)
+    .bind(CANDIDATES_MOST)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut members = self.members(conn, rows).await?;
+    members.retain(|memory| !core_ids.contains(&memory.id));
+    Ok(
+      members
+        .into_iter()
+        .map(|memory| self.weigh(memory, cues, asked))
+        .filter(|weighed| weighed.reached)
+        .collect(),
+    )
+  }
+
+  /// The rows spread to from the standing candidates across subject links (「Recall」), added to them: each
+  /// candidate spreads its relevance, or for a row found by meaning alone its cosine times the most a cue set
+  /// gives, whichever is greater; a row reached so stands with what its cues give it and the activation it was
+  /// reached with, as one the cues reach.
+  #[allow(clippy::too_many_arguments)]
+  async fn spread_into(
+    &self,
+    conn: &mut PgConnection,
+    brain_id: i64,
+    opened_at: Option<i64>,
+    cues: &Cues,
+    asked: &BTreeSet<String>,
+    core_ids: &BTreeSet<i64>,
+    standing: &mut Vec<Weighed>,
+  ) -> Held<()> {
+    let most = cues.most();
+    let mut seeds: Vec<(i64, f64)> = standing
+      .iter()
+      .map(|weighed| {
+        (weighed.memory.id, weighed.relevance.max(weighed.vector.unwrap_or(0.0).max(0.0) * most))
+      })
+      .filter(|(_, activation)| *activation > 0.0)
+      .collect();
+    seeds.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+    let spreading = Spreading {
+      seeds,
+      crossed: cues.subjects.keys().copied().collect(),
+      visited: standing
+        .iter()
+        .map(|weighed| weighed.memory.id)
+        .chain(core_ids.iter().copied())
+        .collect(),
+      live: cues.live(),
+      unsearched: UNSEARCHED.map(str::to_owned).to_vec(),
+      opened_at,
+    };
+    for (memory, activation) in self.spread(conn, brain_id, spreading).await? {
+      let mut weighed = self.weigh(memory, cues, asked);
+      weighed.relevance += activation;
+      weighed.reached = true;
+      standing.push(weighed);
+    }
+    Ok(())
+  }
+
   /// A turn's recall: the core that stands on every turn of the room, and the searched part under the budget.
   pub async fn recall(&self, brain_id: i64, ask: &RecallAsk) -> Held<Recall> {
     if let Some(session) = &ask.session_key {
@@ -297,44 +428,12 @@ impl Store {
     }
     let core = self.members(&mut tx, core).await?;
 
-    // The searched part's candidates: live rows of the searched types, not of this session's own making,
-    // holding one of the turn's stems, carrying a recall condition one of its words is in, or about a subject
-    // the turn names.
-    let mut candidates: Vec<MemoryRow> = Vec::new();
-    if !turn_stems.is_empty() || !asked.is_empty() || !named.is_empty() {
-      let patterns: Vec<String> = asked.iter().map(|word| super::holding(word)).collect();
-      let cue_stems: Vec<String> = turn_stems.iter().cloned().collect();
-      candidates = sqlx::query_as(&format!(
-        "SELECT {MEMORY_COLUMNS} FROM memories WHERE brain_id = $1 AND status = 'active' \
-         AND NOT (type = ANY($2)) AND ($3::bigint IS NULL OR created_at <= $3) \
-         AND (words && $4 OR recall_condition ILIKE ANY($5) \
-              OR id IN (SELECT memory_id FROM memory_subjects WHERE subject_id = ANY($6))) \
-         ORDER BY last_hit_at DESC NULLS LAST, id DESC LIMIT $7"
-      ))
-      .bind(brain_id)
-      .bind(UNSEARCHED.map(str::to_owned).to_vec())
-      .bind(ask.session_opened_at)
-      .bind(&cue_stems)
-      .bind(&patterns)
-      .bind(&named)
-      .bind(CANDIDATES_MOST)
-      .fetch_all(&mut *tx)
-      .await?;
-    }
-    candidates.retain(|row| !core_ids.contains(&row.id));
-    let candidates = self.members(&mut tx, candidates).await?;
-
-    // Each candidate's relevance, from the cues that reach it or the condition the turn says; a row neither
-    // reaches is no candidate. The candidates then stand in the searched part's order.
-    let cues = Cues::read(&mut tx, brain_id, &named, &turn_stems).await?;
-    let mut standing: Vec<Weighed> = candidates
-      .into_iter()
-      .map(|memory| self.weigh(memory, &cues, &asked))
-      .filter(|weighed| weighed.reached)
-      .collect();
-    standing.sort_by(before);
-    let word_list: Vec<(i64, f64)> =
-      standing.iter().map(|weighed| (weighed.memory.id, weighed.relevance)).collect();
+    // The searched part: the rows the turn's cues reach, the rows nearest its words in meaning, and the rows
+    // spread to from both across subject links. Where none stands, the turn's stems are widened to the brain's
+    // stems that share their beginning, and the search by cues and the spreading run once more.
+    let opened_at = ask.session_opened_at;
+    let mut cues = Cues::read(&mut tx, brain_id, &named, &turn_stems).await?;
+    let mut standing = self.reached(&mut tx, brain_id, opened_at, &cues, &asked, &core_ids).await?;
 
     // The rows nearest the turn's words in meaning: a second ranked list, fused with the word list by
     // Reciprocal Rank Fusion into the searched part's order.
@@ -350,7 +449,7 @@ impl Store {
       .bind(brain_id)
       .bind(&ids)
       .bind(UNSEARCHED.map(str::to_owned).to_vec())
-      .bind(ask.session_opened_at)
+      .bind(opened_at)
       .fetch_all(&mut *tx)
       .await?;
       let cosine: BTreeMap<i64, f64> = near.into_iter().collect();
@@ -374,6 +473,29 @@ impl Store {
         }
       }
     }
+    self
+      .spread_into(&mut tx, brain_id, opened_at, &cues, &asked, &core_ids, &mut standing)
+      .await?;
+    if standing.is_empty() {
+      let wider = widened(&mut tx, brain_id, &turn_stems).await?;
+      if !wider.is_empty() {
+        let cue_stems: BTreeSet<String> = turn_stems.iter().cloned().chain(wider).collect();
+        cues = Cues::read(&mut tx, brain_id, &named, &cue_stems).await?;
+        standing = self.reached(&mut tx, brain_id, opened_at, &cues, &asked, &core_ids).await?;
+        self
+          .spread_into(&mut tx, brain_id, opened_at, &cues, &asked, &core_ids, &mut standing)
+          .await?;
+      }
+    }
+    let searched_any = !standing.is_empty();
+
+    // The word list: the rows a cue, a said condition or the spreading reaches, in relevance order.
+    standing.sort_by(before);
+    let word_list: Vec<(i64, f64)> = standing
+      .iter()
+      .filter(|weighed| weighed.reached)
+      .map(|weighed| (weighed.memory.id, weighed.relevance))
+      .collect();
     let fused = fuse(&[&word_list, &vector_list], self.rules.rrf_k);
     for weighed in &mut standing {
       weighed.fused = fused.get(&weighed.memory.id).copied().unwrap_or(0.0);
@@ -483,6 +605,10 @@ impl Store {
       if !handed.is_empty() {
         self.hit(&mut tx, brain_id, &handed, ask.session_key.as_deref(), at).await?;
       }
+    }
+    // A turn's ask by words counted, and kept as a miss where even the widened search found nothing.
+    if ask.record.unwrap_or(true) {
+      self.count_ask(&mut tx, brain_id, Asked::Recall, &ask.words, searched_any).await?;
     }
     let unconsolidated_importance = self.unconsolidated_importance(&mut tx, brain_id).await?;
     self.commit(tx).await?;

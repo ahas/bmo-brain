@@ -2460,6 +2460,36 @@
             "format": "int64",
             "type": "integer"
           },
+          "hop_candidates": {
+            "default": 40,
+            "description": "The most rows one step of recall's spreading adds to the candidates.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hop_decay": {
+            "default": 0.5,
+            "description": "What a row reached across one subject link takes of the activation it was reached from.",
+            "format": "double",
+            "type": "number"
+          },
+          "hop_fan_most": {
+            "default": 64,
+            "description": "The most live rows a subject is about for recall's spreading to cross it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hop_seeds": {
+            "default": 8,
+            "description": "How many of the strongest rows of one step the next step spreads from.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hop_steps": {
+            "default": 2,
+            "description": "How many subject links recall's spreading crosses beyond the rows the turn's cues reach.",
+            "format": "int64",
+            "type": "integer"
+          },
           "misses_kept": {
             "default": 5000,
             "description": "The most misses of its searches by words a brain keeps, the newest.",
@@ -2527,6 +2557,11 @@
           "bm25_b",
           "vector_candidates",
           "rrf_k",
+          "hop_steps",
+          "hop_seeds",
+          "hop_decay",
+          "hop_fan_most",
+          "hop_candidates",
           "mmr_lambda",
           "subject_cap",
           "core_fact_cap",
@@ -2584,7 +2619,7 @@
             "type": "integer"
           },
           "route": {
-            "description": "Which ask it was: `similar` or `memories`.",
+            "description": "Which ask it was: `recall`, `similar` or `memories`.",
             "type": "string"
           },
           "stems": {

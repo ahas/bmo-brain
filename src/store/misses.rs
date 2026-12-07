@@ -11,6 +11,8 @@ use super::{Fault, Held, Store, limit, now, page};
 /// Which ask by words a miss came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Asked {
+  /// A recall: the turn's words.
+  Recall,
   /// A similar ask: the candidate's text.
   Similar,
   /// A memory list by `q`.
@@ -20,6 +22,7 @@ pub(crate) enum Asked {
 impl Asked {
   fn name(self) -> &'static str {
     match self {
+      Self::Recall => "recall",
       Self::Similar => "similar",
       Self::Memories => "memories",
     }

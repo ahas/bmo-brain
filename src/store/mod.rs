@@ -17,6 +17,7 @@ pub mod recall;
 pub mod rooms;
 pub mod rules;
 pub mod sheets;
+pub mod spread;
 pub mod tallies;
 pub mod vectors;
 pub mod versions;

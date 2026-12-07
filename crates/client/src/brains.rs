@@ -1077,6 +1077,16 @@ pub struct Rules {
   pub vector_candidates: i64,
   /// The rank offset `k` of Reciprocal Rank Fusion.
   pub rrf_k: f64,
+  /// How many subject links recall's spreading crosses beyond the rows the turn's cues reach.
+  pub hop_steps: i64,
+  /// How many of the strongest rows of one step the next step spreads from.
+  pub hop_seeds: i64,
+  /// What a row reached across one subject link takes of the activation it was reached from.
+  pub hop_decay: f64,
+  /// The most live rows a subject is about for recall's spreading to cross it.
+  pub hop_fan_most: i64,
+  /// The most rows one step of recall's spreading adds to the candidates.
+  pub hop_candidates: i64,
   /// The weight, lambda, recall's selection gives a row's relevance against its overlap with the rows already in.
   pub mmr_lambda: f64,
   /// The most rows one subject fills in the searched part of a block.
@@ -1118,6 +1128,11 @@ impl Default for Rules {
       bm25_b: 0.75,
       vector_candidates: 40,
       rrf_k: 60.0,
+      hop_steps: 2,
+      hop_seeds: 8,
+      hop_decay: 0.5,
+      hop_fan_most: 64,
+      hop_candidates: 40,
       mmr_lambda: 0.7,
       subject_cap: 4,
       core_fact_cap: 8,
@@ -1274,7 +1289,7 @@ pub struct SearchMiss {
   pub id: i64,
   pub brain_id: i64,
   pub at: i64,
-  /// Which ask it was: `similar` or `memories`.
+  /// Which ask it was: `recall`, `similar` or `memories`.
   pub route: String,
   /// The words as asked.
   pub words: String,

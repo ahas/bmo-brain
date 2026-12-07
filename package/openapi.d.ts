@@ -1764,6 +1764,36 @@ export interface components {
             hit_times_kept: number;
             /**
              * Format: int64
+             * @description The most rows one step of recall's spreading adds to the candidates.
+             * @default 40
+             */
+            hop_candidates: number;
+            /**
+             * Format: double
+             * @description What a row reached across one subject link takes of the activation it was reached from.
+             * @default 0.5
+             */
+            hop_decay: number;
+            /**
+             * Format: int64
+             * @description The most live rows a subject is about for recall's spreading to cross it.
+             * @default 64
+             */
+            hop_fan_most: number;
+            /**
+             * Format: int64
+             * @description How many of the strongest rows of one step the next step spreads from.
+             * @default 8
+             */
+            hop_seeds: number;
+            /**
+             * Format: int64
+             * @description How many subject links recall's spreading crosses beyond the rows the turn's cues reach.
+             * @default 2
+             */
+            hop_steps: number;
+            /**
+             * Format: int64
              * @description The most misses of its searches by words a brain keeps, the newest.
              * @default 5000
              */
@@ -1840,7 +1870,7 @@ export interface components {
             brainId: number;
             /** Format: int64 */
             id: number;
-            /** @description Which ask it was: `similar` or `memories`. */
+            /** @description Which ask it was: `recall`, `similar` or `memories`. */
             route: string;
             /** @description The stems the words became. */
             stems: string[];
