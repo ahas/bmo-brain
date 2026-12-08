@@ -1,6 +1,6 @@
 //! `bmo-brain holder declare <file>` (docs/boundary-api.md, 「Declarations and holders」): a holder's set read from
 //! its TOML file into the body `POST /declarations` takes, the brain's reach read off the data root's env file, and
-//! no declaration where no brain is reached, which passes.
+//! no declaration where no brain is reached, which passes; a data root named by no variable is refused.
 
 use bmo_brain::holder::{HolderFile, declare, reach};
 use serde_json::json;
@@ -66,4 +66,17 @@ async fn no_brain_reached_declares_nothing_and_passes() {
 
   assert_eq!(outcome.code, 0, "{}", outcome.line);
   assert!(outcome.line.contains("nothing declared"), "{}", outcome.line);
+}
+
+#[test]
+fn a_data_root_named_by_neither_variable_is_refused_naming_both() {
+  let out = std::process::Command::new(env!("CARGO_BIN_EXE_bmo-brain"))
+    .env_clear()
+    .args(["holder", "withdraw", "service-a"])
+    .output()
+    .unwrap();
+  let line = String::from_utf8_lossy(&out.stdout);
+
+  assert_eq!(out.status.code(), Some(1), "{line}");
+  assert!(line.contains("neither BMO_DATA_DIR nor HOME is set"), "{line}");
 }

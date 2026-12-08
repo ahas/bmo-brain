@@ -201,8 +201,8 @@ export function useEnglishWords(words: () => string) {
     try {
       const [reading] = await translate([typed], ENGLISH);
 
-      if (reading?.untranslated) fault.value = "failed";
-      else english.value = reading?.text ?? typed;
+      if (reading === undefined || reading.untranslated) fault.value = "failed";
+      else english.value = reading.text;
     } catch {
       fault.value = "failed";
     } finally {

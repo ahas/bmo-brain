@@ -214,7 +214,8 @@ each `key`, `type`, `text` and `recall_condition`, and `importance` where it is 
 brain across every holder, so a service keys its rows by its own name, `<service>.<word>` — and stands it with `POST
 /declarations`; `bmo-brain holder withdraw <key>` withdraws the holder with `DELETE /holders/{holderKey}`. Both
 reach the brain at the address and with the token the data root's `env/brain.env` holds, the file the tool reads
-(「Its tool」), the data root `BMO_DATA_DIR` names or `~/.local/share/bmo/data`; where that file does not stand,
+(「Its tool」), the data root `BMO_DATA_DIR` names or `~/.local/share/bmo/data`, and where neither `BMO_DATA_DIR`
+nor `HOME` is set they say so and exit 1; where that file does not stand,
 they say so and exit 0, so a deployment on a machine with no brain goes on. A declaration no brain stands to hold
 yet, which the brain answers 409, as on a machine just installed before its first agent's brain is made, is said
 and exits 0 too: the service declares it again at its next deployment. Any other refusal of the brain is said and
@@ -577,7 +578,8 @@ host's call protocol states.
 - **It finds the brain** by `BRAIN_ADDRESS` and `BRAIN_TOKEN` in its own environment, else in `env/brain.env`
   under the data root the record's `BMO_DATA_DIR` names, else the deployment's conventional data root under
   the home the host passes through, which `bmo-brain --config <file> tool-env` writes
-  from the configuration before a deployment flips.
+  from the configuration before a deployment flips. A call that finds either value nowhere is refused naming
+  it, and naming `BMO_DATA_DIR` and `HOME` where neither is set.
 - **It finds the agent's brain** by `BMO_BRAIN_AGENT` in the record's variables, the chat agent a run works for
   where its record names one, else the turn's agent, `BMO_TURN_AGENT`, else the record's holder: the one brain of
   the kind `agent` registered for that agent key, so an org brain never stands for an agent. A run that works for
@@ -596,8 +598,8 @@ host's call protocol states.
   `brain_similar` (`POST …/similar`), `brain_learn` (`POST …/learnings`), `brain_move`
   (`PATCH …/memories/{memoryId}`), `brain_list` (`GET …/memories`), `brain_unconsolidated`
   (`GET …/unconsolidated`), `brain_consolidated` (`POST …/consolidated`), `brain_fold`
-  (`POST …/folds`, the session key the record's `BMO_RUN_NAME`), `brain_duplicates` (`GET …/duplicates`) and
-  `brain_merge` (`POST …/merges`). It writes as `agent-session`.
+  (`POST …/folds`, the session key the record's `BMO_RUN_NAME`, refused where the record names none),
+  `brain_duplicates` (`GET …/duplicates`) and `brain_merge` (`POST …/merges`). It writes as `agent-session`.
 - **Its manual, `tools/brain/manual.md`, is how the entries are used:** reading the recall and looking up what
   it does not hold, keeping episodes, judging a candidate against its likes and learning it, promises, checks,
   follow-ups and states with their conditions, lessons, names, consolidation, duplicates and merges, the

@@ -23,6 +23,10 @@ async function busy(texts: readonly string[]): Promise<Reading[]> {
   return texts.map((text) => ({ text, whole: false, untranslated: true }));
 }
 
+async function silent(): Promise<Reading[]> {
+  return [];
+}
+
 const settled = () => new Promise((done) => setTimeout(done, 5));
 
 test("a reader starts in the console's language where a translator is named, and in English otherwise", () => {
@@ -140,6 +144,10 @@ test("words in another script are not saved where no translator is named or the 
   expect(words.english.value).toBeNull();
 
   expect(await words.ready(busy, true)).toBeNull();
+  expect(words.fault.value).toBe("failed");
+  expect(words.english.value).toBeNull();
+
+  expect(await words.ready(silent, true)).toBeNull();
   expect(words.fault.value).toBe("failed");
   expect(words.english.value).toBeNull();
 });

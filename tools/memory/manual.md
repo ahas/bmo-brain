@@ -53,5 +53,5 @@ An answer with `isError: true` is a refusal; its text says why.
 | `the brain holds more than one room subject ...` | name no `chat`, or tell the owner the room is kept twice |
 | `the brain answered 409 conflict: ...` | the row is not live or a holder keeps it: list again and act on the live version; never write over a holder's row |
 | `the brain answered 400 bad-request: ...` | fix what the sentence names |
-| `... has no brain`, `... more than one brain`, `the call names no agent`, `no BRAIN_ADDRESS ...` | the session cannot reach its brain: tell the owner; do not retry |
+| `... has no brain`, `... more than one brain`, `the call names no agent`, `no BRAIN_ADDRESS ...`, `no BRAIN_TOKEN ...` | the session cannot reach its brain: tell the owner; do not retry |
 | `the brain did not answer: ...`, `the brain answered 500 failed: ...` | call once more; if it fails again, tell the owner |

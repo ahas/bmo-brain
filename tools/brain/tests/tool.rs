@@ -148,6 +148,66 @@ async fn a_run_working_for_no_chat_agent_is_refused_plainly_rather_than_handed_i
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fold_whose_record_names_no_run_is_refused_rather_than_keyed_by_the_agent() {
+  let served = Served::new().await;
+
+  served
+    .client
+    .brain_add(&NewBrain {
+      account_key: "account-a".to_owned(),
+      agent_key: "agent-a".to_owned(),
+      name: None,
+      kind: None,
+    })
+    .await
+    .unwrap();
+
+  let session = json!({
+    "holderName": "agent-a",
+    "namespaces": ["bmo"],
+    "capabilities": ["room.chat"],
+    "variables": { "BMO_TURN_AGENT": "agent-a" },
+  });
+  let refused = called_under(&served, "brain_fold", json!({}), session);
+  let said = refused["content"][0]["text"].as_str().unwrap_or_default();
+
+  assert_eq!(refused["isError"], json!(true), "{refused}");
+  assert!(said.contains("BMO_RUN_NAME"), "{said}");
+}
+
+#[test]
+fn a_call_reaching_no_token_is_refused_naming_it_and_the_data_root_it_could_not_find() {
+  let handed = json!({
+    "protocol": 1,
+    "kind": "call",
+    "entry": "bmo/brain_list",
+    "arguments": {},
+    "session": {
+      "holderName": "agent-a",
+      "namespaces": ["bmo"],
+      "capabilities": ["room.chat"],
+      "variables": { "BMO_TURN_AGENT": "agent-a", "BMO_RUN_NAME": "run-1" },
+    },
+  });
+  let mut child = Command::new(env!("CARGO_BIN_EXE_brain-tool"))
+    .env_clear()
+    .env("BRAIN_ADDRESS", "http://127.0.0.1:9")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+  child.stdin.take().unwrap().write_all(handed.to_string().as_bytes()).unwrap();
+  let out = child.wait_with_output().unwrap();
+  let refused: Value = serde_json::from_slice(&out.stdout).unwrap();
+  let said = refused["content"][0]["text"].as_str().unwrap_or_default();
+
+  assert_eq!(refused["isError"], json!(true), "{refused}");
+  assert!(said.starts_with("no BRAIN_TOKEN"), "{said}");
+  assert!(said.contains("neither BMO_DATA_DIR nor HOME is set"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sleep_reads_the_duplicate_candidates_and_merges_a_pair_into_one_row() {
   let served = Served::new().await;
 

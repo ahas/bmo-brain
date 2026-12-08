@@ -382,7 +382,12 @@ impl Store {
       layer_map.insert(file_id, id);
     }
     for memory in memories {
-      let status = MemoryStatus::named(&memory.status).unwrap_or(MemoryStatus::Active);
+      let status = MemoryStatus::named(&memory.status).ok_or_else(|| {
+        Fault::Failed(format!(
+          "The brain file's memory {} holds no known status: {}.",
+          memory.id, memory.status
+        ))
+      })?;
       let layer_id = memory.layer_id.and_then(|id| layer_map.get(&id).copied());
       let subject_ids: Vec<i64> =
         memory.subject_ids.iter().filter_map(|id| subject_map.get(id).copied()).collect();

@@ -372,7 +372,7 @@ function openMemory(id: number): void {
 }
 
 const brainItems = computed(() =>
-  (brainList.value ?? []).map((brain) => ({ label: brain.name || brain.agentKey, value: brain.id }))
+  (brainList.value ?? []).map((brain) => ({ label: brain.name, value: brain.id }))
 );
 
 // The brain's select, standing in the toolbar or, on a phone, at the head of the index.
@@ -539,7 +539,7 @@ const heading = computed<Heading>(() => {
   ];
 
   return {
-    title: t("brain.heading.brain_view", { brain: brain?.name || brain?.agentKey || "", view }),
+    title: t("brain.heading.brain_view", { brain: brain?.name ?? "", view }),
     chips,
     notes,
     clearAll: () => go({ ...cleared(), memory: place.value.memory })

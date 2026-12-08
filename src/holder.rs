@@ -63,11 +63,12 @@ pub struct Reach {
   pub token: String,
 }
 
-/// The data root: the one `BMO_DATA_DIR` names, else the machine's.
-pub fn data_root() -> PathBuf {
-  std::env::var_os("BMO_DATA_DIR")
-    .map(PathBuf::from)
-    .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".local/share/bmo/data"))
+/// The data root: the one `BMO_DATA_DIR` names, else the conventional one under `HOME`; refused where neither is set.
+pub fn data_root() -> Result<PathBuf, String> {
+  let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+  set("BMO_DATA_DIR")
+    .or_else(|| set("HOME").map(|home| home.join(".local/share/bmo/data")))
+    .ok_or_else(|| "no data root: neither BMO_DATA_DIR nor HOME is set".to_owned())
 }
 
 /// The brain's reach read off the env file under `root`, each line's key before its first `=` and its value
@@ -122,7 +123,11 @@ pub async fn declare(file: &Path) -> Outcome {
     Ok(body) => body,
     Err(why) => return said(format!("holder declare: {} is no holder's set: {why}", file.display()), 1),
   };
-  let Some(reach) = reach(&data_root()) else {
+  let root = match data_root() {
+    Ok(root) => root,
+    Err(why) => return said(format!("holder declare: {why}"), 1),
+  };
+  let Some(reach) = reach(&root) else {
     return said(
       format!(
         "holder declare: no brain is reached from this machine ({ENV_FILE} stands nowhere); nothing declared"
@@ -151,7 +156,11 @@ pub async fn declare(file: &Path) -> Outcome {
 
 /// The holder withdrawn from every brain.
 pub async fn withdraw(key: &str) -> Outcome {
-  let Some(reach) = reach(&data_root()) else {
+  let root = match data_root() {
+    Ok(root) => root,
+    Err(why) => return said(format!("holder withdraw: {why}"), 1),
+  };
+  let Some(reach) = reach(&root) else {
     return said(
       format!(
         "holder withdraw: no brain is reached from this machine ({ENV_FILE} stands nowhere); nothing withdrawn"

@@ -23,6 +23,8 @@ pub const AGENT_VARIABLE: &str = "BMO_TURN_AGENT";
 /// The variable naming the chat agent a run works for, whose brain its calls read and write.
 pub const BRAIN_AGENT_VARIABLE: &str = "BMO_BRAIN_AGENT";
 pub const CHAT_VARIABLE: &str = "BMO_TURN_CHAT";
+/// The record's variable naming the turn's run, the key a fold clears the marks of.
+const RUN_VARIABLE: &str = "BMO_RUN_NAME";
 /// The variable turning the base off for the session's readings, where it says `off`.
 pub const BASE_VARIABLE: &str = "BMO_BRAIN_BASE";
 
@@ -147,20 +149,35 @@ fn env_lines(path: &Path) -> Vec<(String, String)> {
 
 /// The brain the call reaches, from the tool's environment or the data root's env file.
 pub fn brain_at(session: &Session) -> Result<BrainClient, String> {
-  // The data root: the record's, else this process's, else the deployment's conventional one under the home
-  // the host passes through.
-  let root = session
+  let root = data_root(session);
+  let file = root.as_deref().map(|root| env_lines(&root.join(ENV_FILE))).unwrap_or_default();
+  let missing = |name: &str| match &root {
+    Some(root) => format!("no {name} in this tool's environment or in {}", root.join(ENV_FILE).display()),
+    None => format!(
+      "no {name} in this tool's environment, and no data root to read {ENV_FILE} under: neither {DATA_ROOT_VARIABLE} nor HOME is set"
+    ),
+  };
+  let address = variable(ADDRESS_VARIABLE, &file).ok_or_else(|| missing(ADDRESS_VARIABLE))?;
+  let token = variable(TOKEN_VARIABLE, &file).ok_or_else(|| missing(TOKEN_VARIABLE))?;
+  BrainClient::new(&address, token)
+}
+
+/// The data root: the record's `BMO_DATA_DIR`, else this process's, else the deployment's conventional one under
+/// the home the host passes through; none where neither variable nor `HOME` is set.
+fn data_root(session: &Session) -> Option<PathBuf> {
+  let set = |value: &str| Some(value.to_owned()).filter(|value| !value.is_empty());
+  session
     .variables
     .get(DATA_ROOT_VARIABLE)
+    .and_then(|root| set(root))
+    .or_else(|| std::env::var(DATA_ROOT_VARIABLE).ok().and_then(|root| set(&root)))
     .map(PathBuf::from)
-    .or_else(|| std::env::var(DATA_ROOT_VARIABLE).ok().map(PathBuf::from))
-    .or_else(|| std::env::var("HOME").ok().map(|home| PathBuf::from(home).join(".local/share/bmo/data")));
-  let file = root.map(|root| env_lines(&root.join(ENV_FILE))).unwrap_or_default();
-  let address = variable(ADDRESS_VARIABLE, &file).ok_or_else(|| {
-    format!("no {ADDRESS_VARIABLE} in this tool's environment or in the data root's {ENV_FILE}")
-  })?;
-  let token = variable(TOKEN_VARIABLE, &file).unwrap_or_default();
-  BrainClient::new(&address, token)
+    .or_else(|| {
+      std::env::var("HOME")
+        .ok()
+        .and_then(|home| set(&home))
+        .map(|home| PathBuf::from(home).join(".local/share/bmo/data"))
+    })
 }
 
 /// The agent whose brain the call writes: the chat agent the run works for, else the turn's agent, else the
@@ -613,8 +630,13 @@ pub async fn answer(handed: Handed) -> Result<Answer, String> {
       .await
       .map(|recorded| json!({ "recordedCount": recorded.recorded_count })),
     "brain_fold" => {
-      let session_key =
-        handed.session.variables.get("BMO_RUN_NAME").cloned().unwrap_or_else(|| agent.clone());
+      let Some(session_key) =
+        handed.session.variables.get(RUN_VARIABLE).cloned().filter(|run| !run.is_empty())
+      else {
+        return Ok(Answer::refusal(format!(
+          "the record names no {RUN_VARIABLE}: the fold has no run to clear the marks of"
+        )));
+      };
       client
         .fold(brain, &Fold { session_key })
         .await
