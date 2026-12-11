@@ -165,8 +165,12 @@ why = "The testbed unit declares and withdraws its own standing set in every age
 # and its callers resolve the kinds (docs/design.md, 「The layers a reading takes」).
 # no relation: the platform administrator writes the base; the account service answers `admin` on `platform:root` itself.
 # no relation: an organisation unit's members read its org brain; a unit stands by number, which a declaration never names.
-# no relation: the agent tools and the harness plugin run inside an agent's process on the token the data root's
-# `env/brain.env` holds, a file the tool environment writes with the owner's file mode.
+# no relation: the brain tool and the memory tool run inside a session of the tool host, a process of the agency
+# unit, and call under the agency key (`env/identity/agency.token` of the record's data root), which the
+# `service:agency` line on `brain/brain:*` above covers; where the data root holds no key file they present the token
+# the environment or `env/brain.env` gives.
+# no relation: the harness plugin (`bmo-brain mcp`) runs inside an agent's process on the token its registration
+# names, a file the tool environment writes with the owner's file mode.
 # no relation: `bmo-brain health` reads the service's own configuration for its token, an operator command on the host.
 # no relation: a holder without a key of its own presents the token the data root's `env/brain.env` holds when it
 # declares its set; that token stands until the tokens are removed.

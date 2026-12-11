@@ -597,6 +597,9 @@ host's call protocol states.
   under the data root the record's `BMO_DATA_DIR` names, else the deployment's conventional data root under
   the home the host passes through, which `bmo-brain --config <file> tool-env` writes
   from the configuration before a deployment flips.
+- **It calls under the agency unit's key.** A session of the tool host is a process of agency, so the tool presents
+  the key in `env/identity/agency.token` of that data root as the bearer, which the `service:agency` relation on
+  `brain/brain:*` admits; where the file stands not, it presents the token above.
 - **It finds the agent's brain** by `BMO_BRAIN_AGENT` in the record's variables, the chat agent a run works for
   where its record names one, else the turn's agent, `BMO_TURN_AGENT`, else the record's holder: the one brain of
   the kind `agent` registered for that agent key, so an org brain never stands for an agent. A run that works for
@@ -654,7 +657,8 @@ host's call protocol states.
 
 - **It reads and writes an agent's room memories** through the brain's own routes: it finds the brain and the
   agent's brain by the same environment and turn variables the brain's own tool reads, and links a write to
-  the turn's room where the call names none.
+  the turn's room where the call names none. It presents the bearer the brain's own tool does: the agency unit's
+  key where the data root holds one, else the token.
 - **It holds no grant.** The session's `room.tools` capability is the whole of what each entry asks.
 - **Its entries,** each one call of a route through the brain's client, the row it names by the id or the key
   the call gives and its writes made as `agent-session`: `memory_list` (`GET …/memories`), `memory_add`

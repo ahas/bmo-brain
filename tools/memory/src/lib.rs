@@ -25,6 +25,10 @@ pub const ENV_FILE: &str = "env/brain.env";
 pub const ADDRESS_VARIABLE: &str = "BRAIN_ADDRESS";
 pub const TOKEN_VARIABLE: &str = "BRAIN_TOKEN";
 
+/// The key file under the data root the tool presents to the brain. The tool runs inside a session of the tool
+/// host, a process of the agency unit, so it calls under that unit's key (`env/identity/agency.token`).
+pub const KEY_FILE: &str = "env/identity/agency.token";
+
 /// Who the tool writes as.
 pub const ACTOR: &str = "agent-session";
 
@@ -126,6 +130,15 @@ fn env_lines(path: &Path) -> Vec<(String, String)> {
     .unwrap_or_default()
 }
 
+/// The key the unit stands under, read from the data root's key file; none where there is no such file or it is
+/// empty.
+fn unit_key(root: &Path) -> Option<String> {
+  std::fs::read_to_string(root.join(KEY_FILE))
+    .ok()
+    .map(|key| key.trim().to_owned())
+    .filter(|key| !key.is_empty())
+}
+
 /// The brain the call reaches, from the tool's environment or the data root's env file.
 pub fn brain_at(session: &Session) -> Result<BrainClient, String> {
   // The data root: the record's, else this process's, else the deployment's conventional one under the home
@@ -136,11 +149,16 @@ pub fn brain_at(session: &Session) -> Result<BrainClient, String> {
     .map(PathBuf::from)
     .or_else(|| std::env::var(DATA_ROOT_VARIABLE).ok().map(PathBuf::from))
     .or_else(|| std::env::var("HOME").ok().map(|home| PathBuf::from(home).join(".local/share/bmo/data")));
-  let file = root.map(|root| env_lines(&root.join(ENV_FILE))).unwrap_or_default();
+  let file = root.as_ref().map(|root| env_lines(&root.join(ENV_FILE))).unwrap_or_default();
   let address = variable(ADDRESS_VARIABLE, &file).ok_or_else(|| {
     format!("no {ADDRESS_VARIABLE} in this tool's environment or in the data root's {ENV_FILE}")
   })?;
-  let token = variable(TOKEN_VARIABLE, &file).unwrap_or_default();
+  // The unit's key where the data root holds one, else the token the env file or the environment gives.
+  let token = root
+    .as_deref()
+    .and_then(unit_key)
+    .or_else(|| variable(TOKEN_VARIABLE, &file))
+    .unwrap_or_default();
   BrainClient::new(&address, token)
 }
 
