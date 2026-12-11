@@ -1,6 +1,6 @@
 //! `bmo-brain holder declare <file>` (docs/boundary-api.md, 「Declarations and holders」): a holder's set read from
 //! its TOML file into the body `POST /declarations` takes, the brain's reach read off the data root's env file, and
-//! no declaration where no brain is reached, which passes; a data root named by no variable is refused.
+//! no declaration where no brain is reached, which passes, and a reach file that does not read or misses a value refused; a data root named by no variable is refused.
 
 use bmo_brain::holder::{HolderFile, declare, reach};
 use serde_json::json;
@@ -42,15 +42,41 @@ importance = 7
 fn the_reach_is_read_off_the_env_file_each_value_verbatim() {
   let root = folder("reach");
 
-  assert!(reach(&root).is_none(), "no file stands");
+  assert!(reach(&root).unwrap().is_none(), "no file stands");
 
   std::fs::create_dir_all(root.join("env")).unwrap();
   std::fs::write(root.join("env/brain.env"), "BRAIN_ADDRESS=http://127.0.0.1:9/\nBRAIN_TOKEN=a=b#c\n")
     .unwrap();
 
-  let reached = reach(&root).unwrap();
+  let reached = reach(&root).unwrap().unwrap();
 
   assert_eq!((reached.address.as_str(), reached.token.as_str()), ("http://127.0.0.1:9", "a=b#c"));
+}
+
+#[test]
+fn an_env_file_that_does_not_read_or_misses_a_value_is_refused_naming_it() {
+  let root = folder("unread");
+
+  std::fs::create_dir_all(root.join("env/brain.env")).unwrap();
+
+  let unread = reach(&root).err().expect("a file that does not read is refused");
+
+  assert!(unread.contains("brain.env does not read"), "{unread}");
+
+  let root = folder("missing");
+
+  std::fs::create_dir_all(root.join("env")).unwrap();
+  std::fs::write(root.join("env/brain.env"), "BRAIN_ADDRESS=http://127.0.0.1:9\n").unwrap();
+
+  let missing = reach(&root).err().expect("a file naming no token is refused");
+
+  assert!(missing.contains("names no BRAIN_TOKEN"), "{missing}");
+
+  std::fs::write(root.join("env/brain.env"), "BRAIN_TOKEN=a\n").unwrap();
+
+  let missing = reach(&root).err().expect("a file naming no address is refused");
+
+  assert!(missing.contains("names no BRAIN_ADDRESS"), "{missing}");
 }
 
 #[tokio::test]

@@ -72,22 +72,31 @@ pub fn data_root() -> Result<PathBuf, String> {
 }
 
 /// The brain's reach read off the env file under `root`, each line's key before its first `=` and its value
-/// verbatim after it; none where the file does not stand or names either value nowhere.
-pub fn reach(root: &Path) -> Option<Reach> {
-  let text = std::fs::read_to_string(root.join(ENV_FILE)).ok()?;
+/// verbatim after it; none where the file does not stand. A file that stands but does not read, or names either
+/// value nowhere, is refused naming what is missing.
+pub fn reach(root: &Path) -> Result<Option<Reach>, String> {
+  let path = root.join(ENV_FILE);
+  let text = match std::fs::read_to_string(&path) {
+    Ok(text) => text,
+    Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    Err(why) => return Err(format!("{} does not read: {why}", path.display())),
+  };
   let value = |name: &str| {
-    text.lines().find_map(|line| {
-      line
-        .split_once('=')
-        .filter(|(key, _)| key.trim() == name)
-        .map(|(_, value)| value.to_owned())
-    })
+    text
+      .lines()
+      .find_map(|line| {
+        line
+          .split_once('=')
+          .filter(|(key, _)| key.trim() == name)
+          .map(|(_, value)| value.to_owned())
+      })
+      .ok_or_else(|| format!("{} names no {name}", path.display()))
   };
 
-  Some(Reach {
+  Ok(Some(Reach {
     address: value(ADDRESS_VARIABLE)?.trim_end_matches('/').to_owned(),
     token: value(TOKEN_VARIABLE)?,
-  })
+  }))
 }
 
 /// What a step came to: the line it prints and its exit code.
@@ -127,7 +136,11 @@ pub async fn declare(file: &Path) -> Outcome {
     Ok(root) => root,
     Err(why) => return said(format!("holder declare: {why}"), 1),
   };
-  let Some(reach) = reach(&root) else {
+  let reach = match reach(&root) {
+    Ok(reach) => reach,
+    Err(why) => return said(format!("holder declare: {why}"), 1),
+  };
+  let Some(reach) = reach else {
     return said(
       format!(
         "holder declare: no brain is reached from this machine ({ENV_FILE} stands nowhere); nothing declared"
@@ -160,7 +173,11 @@ pub async fn withdraw(key: &str) -> Outcome {
     Ok(root) => root,
     Err(why) => return said(format!("holder withdraw: {why}"), 1),
   };
-  let Some(reach) = reach(&root) else {
+  let reach = match reach(&root) {
+    Ok(reach) => reach,
+    Err(why) => return said(format!("holder withdraw: {why}"), 1),
+  };
+  let Some(reach) = reach else {
     return said(
       format!(
         "holder withdraw: no brain is reached from this machine ({ENV_FILE} stands nowhere); nothing withdrawn"

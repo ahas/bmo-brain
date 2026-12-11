@@ -73,7 +73,7 @@ pub struct AccountService {
 }
 
 /// The account service the environment names, else the data root's env file; none where neither names an
-/// address.
+/// address, and refused where it names an address but no token.
 pub fn account_service(data_root: Option<&Path>) -> Result<Option<AccountService>, String> {
   let file = data_root.map(|root| env_lines(&root.join(WEB_ENV_FILE))).unwrap_or_default();
   let named = |name: &str| {
@@ -90,7 +90,11 @@ pub fn account_service(data_root: Option<&Path>) -> Result<Option<AccountService
     (None, Some(path)) => std::fs::read_to_string(PathBuf::from(path.trim()))
       .map(|token| token.trim().to_owned())
       .map_err(|why| format!("{WEB_TOKEN_FILE} does not read: {why}"))?,
-    (None, None) => String::new(),
+    (None, None) => {
+      return Err(format!(
+        "the account service {address} names no token: {WEB_TOKEN} and {WEB_TOKEN_FILE} are both unset"
+      ));
+    }
   };
   Ok(Some(AccountService {
     address: address.trim().trim_end_matches('/').to_owned(),
