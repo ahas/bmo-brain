@@ -215,8 +215,9 @@ brain across every holder, so a service keys its rows by its own name, `<service
 /declarations`; `bmo-brain holder withdraw <key>` withdraws the holder with `DELETE /holders/{holderKey}`. Both
 reach the brain at the address and with the token the data root's `env/brain.env` holds, the file the tool reads
 (「Its tool」), the data root `BMO_DATA_DIR` names or `~/.local/share/bmo/data`; where that file does not stand,
-they say so and exit 0, so a deployment on a machine with no brain goes on. A declaration no brain stands to hold
-yet, which the brain answers 409, as on a machine just installed before its first agent's brain is made, is said
+they say so and exit 0, so a deployment on a machine with no brain goes on. Where a holder's own key is read from
+`env/identity`, that key goes first and a refusal of 401 or 403 sends the call once more under the file's token. A
+declaration no brain stands to hold yet, which the brain answers 409, as on a machine just installed before its first agent's brain is made, is said
 and exits 0 too: the service declares it again at its next deployment. Any other refusal of the brain is said and
 exits 1. A service's deployment calls it from the brain's deploy tree, `~/.local/share/bmo-brain/deploy/bin/`,
 once the service is up, and the service's removal withdraws its set the same way before the service goes: an
@@ -599,7 +600,9 @@ host's call protocol states.
   from the configuration before a deployment flips.
 - **It calls under the agency unit's key.** A session of the tool host is a process of agency, so the tool presents
   the key in `env/identity/agency.token` of that data root as the bearer, which the `service:agency` relation on
-  `brain/brain:*` admits; where the file stands not, it presents the token above.
+  `brain/brain:*` admits; where the file stands not, it presents the token above. Where the brain refuses the key
+  with 401 or 403 and a token is named, the call goes once more under that token, whose answer stands; no call is
+  made a third time.
 - **It finds the agent's brain** by `BMO_BRAIN_AGENT` in the record's variables, the chat agent a run works for
   where its record names one, else the turn's agent, `BMO_TURN_AGENT`, else the record's holder: the one brain of
   the kind `agent` registered for that agent key, so an org brain never stands for an agent. A run that works for

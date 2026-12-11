@@ -172,13 +172,15 @@ pub fn brain_at(session: &Session) -> Result<BrainClient, String> {
   let address = variable(ADDRESS_VARIABLE, &file).ok_or_else(|| {
     format!("no {ADDRESS_VARIABLE} in this tool's environment or in the data root's {ENV_FILE}")
   })?;
-  // The unit's key where the data root holds one, else the token the env file or the environment gives.
-  let token = root
-    .as_deref()
-    .and_then(unit_key)
-    .or_else(|| variable(TOKEN_VARIABLE, &file))
-    .unwrap_or_default();
-  BrainClient::new(&address, token)
+  // The unit's key where the data root holds one, with the token the env file or the environment gives behind it for
+  // a brain still on a release that knows no key; else that token alone.
+  let old = variable(TOKEN_VARIABLE, &file);
+  let key = root.as_deref().and_then(unit_key);
+  let (token, fallback) = match key {
+    Some(key) => (key, old),
+    None => (old.unwrap_or_default(), None),
+  };
+  BrainClient::new(&address, token).map(|client| client.with_fallback(fallback))
 }
 
 /// The agent whose brain the call writes: the chat agent the run works for, else the turn's agent, else the

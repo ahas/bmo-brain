@@ -109,14 +109,32 @@ pub fn bearer(root: &Path, holder: &str, reach: &Reach) -> String {
   crate::chain::holder_key(root, holder).unwrap_or_else(|| reach.token.clone())
 }
 
-// The brain's client at the reach presenting `bearer`, or the line saying why none stands.
-fn client(reach: &Reach, bearer: String, verb: &str) -> Result<bmo_brain_client::BrainClient, Outcome> {
+/// The token a call goes once more under where the brain refuses the holder's key: the env file's, which a release
+/// that takes no key still knows; none where the holder presents that token already.
+pub fn fallback(root: &Path, holder: &str, reach: &Reach) -> Option<String> {
+  crate::chain::holder_key(root, holder).map(|_| reach.token.clone())
+}
+
+// The brain's client at the reach presenting `bearer`, with `fallback` behind it, or the line saying why none
+// stands.
+fn client(
+  reach: &Reach,
+  bearer: String,
+  fallback: Option<String>,
+  verb: &str,
+) -> Result<bmo_brain_client::BrainClient, Outcome> {
   bmo_brain_client::BrainClient::new(&reach.address, bearer)
+    .map(|client| client.with_fallback(fallback))
     .map_err(|why| said(format!("holder {verb}: the brain's address does not read: {why}"), 1))
 }
 
 /// The holder's set the file declares, stood on the brain.
 pub async fn declare(file: &Path) -> Outcome {
+  declare_at(&data_root(), file).await
+}
+
+/// As `declare`, over the data root `root`.
+pub async fn declare_at(root: &Path, file: &Path) -> Outcome {
   let text = match std::fs::read_to_string(file) {
     Ok(text) => text,
     Err(why) => return said(format!("holder declare: {} could not be read: {why}", file.display()), 1),
@@ -129,8 +147,7 @@ pub async fn declare(file: &Path) -> Outcome {
     Ok(body) => body,
     Err(why) => return said(format!("holder declare: {} is no holder's set: {why}", file.display()), 1),
   };
-  let root = data_root();
-  let Some(reach) = reach(&root) else {
+  let Some(reach) = reach(root) else {
     return said(
       format!(
         "holder declare: no brain is reached from this machine ({ENV_FILE} stands nowhere); nothing declared"
@@ -138,7 +155,12 @@ pub async fn declare(file: &Path) -> Outcome {
       0,
     );
   };
-  let client = match client(&reach, bearer(&root, &held.held_by, &reach), "declare") {
+  let client = match client(
+    &reach,
+    bearer(root, &held.held_by, &reach),
+    fallback(root, &held.held_by, &reach),
+    "declare",
+  ) {
     Ok(client) => client,
     Err(outcome) => return outcome,
   };
@@ -159,8 +181,12 @@ pub async fn declare(file: &Path) -> Outcome {
 
 /// The holder withdrawn from every brain.
 pub async fn withdraw(key: &str) -> Outcome {
-  let root = data_root();
-  let Some(reach) = reach(&root) else {
+  withdraw_at(&data_root(), key).await
+}
+
+/// As `withdraw`, over the data root `root`.
+pub async fn withdraw_at(root: &Path, key: &str) -> Outcome {
+  let Some(reach) = reach(root) else {
     return said(
       format!(
         "holder withdraw: no brain is reached from this machine ({ENV_FILE} stands nowhere); nothing withdrawn"
@@ -168,7 +194,7 @@ pub async fn withdraw(key: &str) -> Outcome {
       0,
     );
   };
-  let client = match client(&reach, bearer(&root, key, &reach), "withdraw") {
+  let client = match client(&reach, bearer(root, key, &reach), fallback(root, key, &reach), "withdraw") {
     Ok(client) => client,
     Err(outcome) => return outcome,
   };

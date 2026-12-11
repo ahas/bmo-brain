@@ -8,6 +8,7 @@ mod baseline;
 mod brains;
 mod consolidation;
 mod events;
+mod fallback;
 mod held;
 mod history;
 mod holder_command;
