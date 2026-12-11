@@ -501,8 +501,8 @@ layer's own bundle build.
 - **The brain's design is `relations.toml`,** at the repository's root and compiled into the binary: each
   `[[relation]]` is a unit that calls the brain, the relation it holds and why, or a `# no relation:` comment for an
   access that is not between two units of the platform. The service declares it on the account service in the
-  background as it starts, under its key (`env/identity/brain.token` of the data root, made by `bmo-testbed identity
-  brain`), asking again every five seconds while the account service does not answer, and logs a refusal once. A
+  background as it starts, under its key (`env/identity/brain.token` of the data root, made by the `identity`
+  deploy step), asking again every five seconds while the account service does not answer, and logs a refusal once. A
   brain with no account service named declares nothing and takes the tokens alone.
 - **A bearer that is neither token is a key.** The brain asks the account service whether the unit the key belongs
   to holds the relation the route asks on the object of the route's kind, and answers 403 `forbidden` where it holds
