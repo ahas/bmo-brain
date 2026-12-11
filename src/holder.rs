@@ -102,9 +102,16 @@ fn said(line: impl Into<String>, code: u8) -> Outcome {
   }
 }
 
-// The brain's client at the reach, or the line saying why none stands.
-fn client(reach: &Reach, verb: &str) -> Result<bmo_brain_client::BrainClient, Outcome> {
-  bmo_brain_client::BrainClient::new(&reach.address, reach.token.clone())
+/// What a holder presents to the brain: the key of its own unit where the data root holds one (`env/identity`), which
+/// the brain admits for that holder's set alone, else the token the env file holds, the one a unit without a key
+/// still calls under.
+pub fn bearer(root: &Path, holder: &str, reach: &Reach) -> String {
+  crate::chain::holder_key(root, holder).unwrap_or_else(|| reach.token.clone())
+}
+
+// The brain's client at the reach presenting `bearer`, or the line saying why none stands.
+fn client(reach: &Reach, bearer: String, verb: &str) -> Result<bmo_brain_client::BrainClient, Outcome> {
+  bmo_brain_client::BrainClient::new(&reach.address, bearer)
     .map_err(|why| said(format!("holder {verb}: the brain's address does not read: {why}"), 1))
 }
 
@@ -122,7 +129,8 @@ pub async fn declare(file: &Path) -> Outcome {
     Ok(body) => body,
     Err(why) => return said(format!("holder declare: {} is no holder's set: {why}", file.display()), 1),
   };
-  let Some(reach) = reach(&data_root()) else {
+  let root = data_root();
+  let Some(reach) = reach(&root) else {
     return said(
       format!(
         "holder declare: no brain is reached from this machine ({ENV_FILE} stands nowhere); nothing declared"
@@ -130,7 +138,7 @@ pub async fn declare(file: &Path) -> Outcome {
       0,
     );
   };
-  let client = match client(&reach, "declare") {
+  let client = match client(&reach, bearer(&root, &held.held_by, &reach), "declare") {
     Ok(client) => client,
     Err(outcome) => return outcome,
   };
@@ -151,7 +159,8 @@ pub async fn declare(file: &Path) -> Outcome {
 
 /// The holder withdrawn from every brain.
 pub async fn withdraw(key: &str) -> Outcome {
-  let Some(reach) = reach(&data_root()) else {
+  let root = data_root();
+  let Some(reach) = reach(&root) else {
     return said(
       format!(
         "holder withdraw: no brain is reached from this machine ({ENV_FILE} stands nowhere); nothing withdrawn"
@@ -159,7 +168,7 @@ pub async fn withdraw(key: &str) -> Outcome {
       0,
     );
   };
-  let client = match client(&reach, "withdraw") {
+  let client = match client(&reach, bearer(&root, key, &reach), "withdraw") {
     Ok(client) => client,
     Err(outcome) => return outcome,
   };

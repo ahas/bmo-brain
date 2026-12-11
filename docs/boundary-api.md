@@ -63,7 +63,7 @@ kill.
   token or the console's; a missing or wrong token is answered 401 `unauthorized`. The service's token
   reaches every route but the console bundle's, where it is answered 401 `unauthorized`; the console's reaches
   only the console bundle and what the screen uses (「The console bundle」), and any other route is answered
-  403 `forbidden` to it.
+  403 `forbidden` to it. A unit may present its key instead (「Who may call」).
 - **Pages.** A list answers `{"items": [...], "more": boolean}`, oldest first by the member's `id` where its
   route names no other order, and is paged by `after` and `limit` (50 where none is given, at most 500).
   `after` names the member the page read last ended on, and the next page begins past that member in the order
@@ -496,6 +496,25 @@ layer's own bundle build.
   each in an agent's brain alone, since the screen shows an org brain read-only (`docs/design.md`, 「The
   screen」); and `GET /events`.
 
+## Who may call
+
+- **The brain's design is `relations.toml`,** at the repository's root and compiled into the binary: each
+  `[[relation]]` is a unit that calls the brain, the relation it holds and why, or a `# no relation:` comment for an
+  access that is not between two units of the platform. The service declares it on the account service in the
+  background as it starts, under its key (`env/identity/brain.token` of the data root, made by `bmo-testbed identity
+  brain`), asking again every five seconds while the account service does not answer, and logs a refusal once. A
+  brain with no account service named declares nothing and takes the tokens alone.
+- **A bearer that is neither token is a key.** The brain asks the account service whether the unit the key belongs
+  to holds the relation the route asks on the object of the route's kind, and answers 403 `forbidden` where it holds
+  nothing or the key is unknown, and 500 `failed` where the account service does not answer. A read asks `viewer`, any
+  other method `editor`. The objects are `brain/brain:<id>` under `/brains/{brainId}`, `brain/brain:*` for the
+  brains' lists and `/org-topics`, `brain/removal:*` for `/accounts` and `/org-units`, `brain/room:*` for
+  `/room-moves`, `brain/declaration:*` for `/declarations` and `/holders`, `brain/stream:events` for `/events`,
+  `brain/console:bundle` for the console bundle's files and `brain/health:root` for `/health`.
+- **A key declares its own unit's set alone:** `POST /declarations` with another `heldBy`, and `DELETE
+  /holders/{holderKey}` for another key, are 403 `forbidden`. The `holder` commands present the key of the holder's
+  own unit where the data root holds one, else the token of `env/brain.env`.
+
 ## Splitting sheets
 
 `bmo-brain --config <file> sheets split [--dry-run]` reads the database the configuration names, not the
@@ -713,7 +732,7 @@ Every failure is the common error shape, `code` and `error`.
 |---|---|---|
 | 400 | `bad-request` | the body, the query or a key is not the shape the route takes; the sentence names what is wrong |
 | 401 | `unauthorized` | the token is missing or wrong, or the service's token on the console bundle's routes |
-| 403 | `forbidden` | the console's token on a route the screen does not use, or without the role the screen needs; a write of a member's standing that an org brain takes from a head alone |
+| 403 | `forbidden` | a key that holds nothing on the route's kind, or declares another unit's set; the console's token on a route the screen does not use, or without the role the screen needs; a write of a member's standing that an org brain takes from a head alone |
 | 404 | `no-route` | no route answers this method and path |
 | 404 | `not-found` | nothing stands at the key the path names |
 | 409 | `conflict` | the member's state does not allow the change, which includes every write that would change or close a memory a holder left standing; the sentence names that holder, and only the holder's next declaration or a withdrawal of its key ends the member |

@@ -11,6 +11,7 @@ mod events;
 mod held;
 mod history;
 mod holder_command;
+mod keys;
 mod learning;
 mod mcp;
 mod misses;

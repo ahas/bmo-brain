@@ -67,3 +67,21 @@ async fn no_brain_reached_declares_nothing_and_passes() {
   assert_eq!(outcome.code, 0, "{}", outcome.line);
   assert!(outcome.line.contains("nothing declared"), "{}", outcome.line);
 }
+
+#[test]
+fn a_holder_presents_the_key_of_its_own_unit_where_the_data_root_holds_one_else_the_token() {
+  let root = folder("bearer");
+  let reached = bmo_brain::holder::Reach {
+    address: "http://127.0.0.1:9".to_owned(),
+    token: "the-token".to_owned(),
+  };
+
+  assert_eq!(bmo_brain::holder::bearer(&root, "unit-a", &reached), "the-token");
+
+  std::fs::create_dir_all(root.join("env/identity")).unwrap();
+  std::fs::write(root.join("env/identity/unit-a.token"), "key-a\n").unwrap();
+
+  assert_eq!(bmo_brain::holder::bearer(&root, "unit-a", &reached), "key-a");
+  assert_eq!(bmo_brain::holder::bearer(&root, "unit-b", &reached), "the-token");
+  assert_eq!(bmo_brain::holder::bearer(&root, "../unit-a", &reached), "the-token");
+}
