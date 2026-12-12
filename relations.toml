@@ -65,12 +65,6 @@ object = "brain/health:root"
 why = "The testbed waits on the brain's health after a deployment."
 
 [[relation]]
-subject = "system:root"
-relation = "owner"
-object = "brain/stream:events"
-why = "The platform owns the event stream the console's notices read."
-
-[[relation]]
 subject = "service:agency"
 relation = "editor"
 object = "brain/declaration:*"
@@ -190,3 +184,5 @@ why = "The gate watches the events of the brains it reads."
 # no relation: the chain's kinds are declared on the account service under the service token, an outgoing call to it.
 # no relation: the brain calls the LLM gateway for embeddings and the classifier under the gateway key file, an
 # outgoing call to a model service that is no principal of the platform.
+# no relation: no call asks as `system:root` for `brain/stream:events`: the console reads the stream under its key, on the
+#   `service:web` line, or under the console's token until the item that removes it.
