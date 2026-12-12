@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -14,6 +15,8 @@ struct Table {
   /// Each key's unit, and the `relation object` pairs it holds.
   keys: HashMap<String, (String, Vec<String>)>,
   asked: Vec<Value>,
+  /// The `Caller-Key` each ask carried.
+  under: Vec<Option<String>>,
 }
 
 /// The stand-in, answering on a port of its own until the guard goes.
@@ -23,9 +26,14 @@ pub struct Account {
   serving: JoinHandle<()>,
 }
 
-async fn check(State(table): State<Arc<Mutex<Table>>>, Json(body): Json<Value>) -> Json<Value> {
+async fn check(
+  State(table): State<Arc<Mutex<Table>>>,
+  headers: HeaderMap,
+  Json(body): Json<Value>,
+) -> Json<Value> {
   let mut table = table.lock().unwrap();
   table.asked.push(body.clone());
+  table.under.push(headers.get("caller-key").map(|key| key.to_str().unwrap().to_owned()));
   let key = body["key"].as_str().unwrap_or_default();
   let pair = format!(
     "{} {}",
@@ -64,6 +72,11 @@ impl Account {
       .unwrap()
       .keys
       .insert(key.to_owned(), (unit.to_owned(), held.iter().map(|pair| (*pair).to_owned()).collect()));
+  }
+
+  /// The `Caller-Key` of each ask made so far.
+  pub fn asked_under(&self) -> Vec<Option<String>> {
+    self.table.lock().unwrap().under.clone()
   }
 
   /// The asks made so far.

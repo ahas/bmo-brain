@@ -157,10 +157,11 @@ pub struct Keys {
 
 impl Keys {
   /// The account service at the address, asked over the road the base's transport gives it, under the service
-  /// token.
+  /// token and the brain's key where it holds one.
   pub fn over(service: &AccountService) -> Self {
     let chain = Chain::new(&service.address, &service.token, DECLARED_BY, ASK_WAIT)
-      .with_road(|builder, address| bmo_app_transport::apply(builder.no_proxy(), address));
+      .with_road(|builder, address| bmo_app_transport::apply(builder.no_proxy(), address))
+      .keyed(service.key.clone());
     Self { chain }
   }
 

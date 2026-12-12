@@ -6,6 +6,7 @@ use crate::support;
 
 use axum::http::Method;
 use bmo_brain::api::callers::asked;
+use bmo_brain::chain::{AccountService, Keys};
 use bmo_brain_client::{BrainKind, NewBrain};
 use serde_json::json;
 use support::{Account, Served, TOKEN};
@@ -90,6 +91,22 @@ async fn a_key_stands_for_its_own_units_set_alone() {
   assert!(
     call(&served, reqwest::Method::POST, "/declarations", TOKEN, Some(declaration("unit-b"))).await < 300
   );
+}
+
+#[tokio::test]
+async fn a_caller_is_asked_about_under_the_brains_own_key_where_it_holds_one() {
+  let account = Account::new().await;
+
+  for key in [Some("brain-key".to_owned()), None] {
+    let service = AccountService {
+      address: account.address.clone(),
+      token: "the-account-token".to_owned(),
+      key,
+    };
+    Keys::over(&service).judge("key-a", "viewer", "brain/brain:*").await.unwrap();
+  }
+
+  assert_eq!(account.asked_under(), [Some("brain-key".to_owned()), None]);
 }
 
 #[tokio::test]
