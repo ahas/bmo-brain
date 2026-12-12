@@ -33,14 +33,21 @@ fn tip(kind: &str, text: &str, subjects: Vec<SubjectKey>) -> NewMemory {
   }
 }
 
-/// A classifier standing in for the gateway: yes where the memory's words hold "anyone", no otherwise.
+/// A classifier standing in for the gateway: yes where the memory's words hold "anyone", no otherwise. It takes
+/// the gateway's key alone, so the brain's own is refused and the file's asked under after it.
 async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, tokio::task::JoinHandle<()>) {
   let app = axum::Router::new().route(
     "/v1/chat/completions",
-    post(|Json(ask): Json<Value>| async move {
+    post(|headers: axum::http::HeaderMap, Json(ask): Json<Value>| async move {
+      if headers.get("authorization").and_then(|value| value.to_str().ok())
+        != Some("Bearer the-gateway-key")
+      {
+        return Err(axum::http::StatusCode::UNAUTHORIZED);
+      }
+
       let words = ask["messages"][1]["content"].as_str().unwrap_or("").to_owned();
       let said = if words.contains("anyone") { "Yes, it holds for anyone." } else { "No. It is bound." };
-      Json(json!({ "choices": [{ "message": { "content": said } }] }))
+      Ok(Json(json!({ "choices": [{ "message": { "content": said } }] })))
     }),
   );
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -53,6 +60,8 @@ async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, tokio::task:
   let config = ClassifierConfig {
     address,
     key_file,
+    keyed: true,
+    unit_key: Some("the-brain-key".to_owned()),
     model: "model-a".to_owned(),
     max_tokens: 40,
     concurrency: 2,
@@ -192,4 +201,24 @@ fn the_chain_kinds_are_narrowing_flags_read_by_default_at_the_platform_and_units
     assert_eq!(declared["levels"], json!(["platform", "unit"]));
     assert_eq!(declared["unitPermission"], "manage");
   }
+}
+
+#[test]
+fn a_keyed_gateway_setting_reads_the_brain_s_key_from_the_data_root() {
+  let root = &std::env::temp_dir().join(format!("bmo-brain-keyed-{}", std::process::id()));
+  std::fs::create_dir_all(root.join("env/identity")).unwrap();
+  std::fs::write(root.join("env/identity/brain.token"), "key-brain\n").unwrap();
+  let file = root.join("brain.toml");
+  let written = format!(
+    "listen = \"127.0.0.1:0\"\ntoken = \"t\"\ndatabase = \"d\"\ndata_root = {root:?}\n\
+     [embedding]\naddress = \"http://127.0.0.1:1\"\nkey_file = \"k\"\n\
+     [classifier]\naddress = \"http://127.0.0.1:1\"\nkey_file = \"k\"\nmodel = \"m\"\nkeyed = true\n"
+  );
+  std::fs::write(&file, written).unwrap();
+
+  let config = bmo_brain::config::Config::read(&file).unwrap();
+
+  assert_eq!(config.classifier.unwrap().unit_key.as_deref(), Some("key-brain"));
+  assert_eq!(config.embedding.unwrap().unit_key, None, "a setting not keyed holds no key");
+  std::fs::remove_dir_all(root).unwrap();
 }

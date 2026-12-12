@@ -21,6 +21,12 @@ pub struct ClassifierConfig {
   pub address: String,
   /// The file holding the gateway's bearer key, read at each ask.
   pub key_file: PathBuf,
+  /// Whether the gateway takes a unit's key: the brain's own is asked under first, the file's key where refused.
+  #[serde(default)]
+  pub keyed: bool,
+  /// The brain's key, read as the configuration is, where the gateway takes one.
+  #[serde(skip)]
+  pub unit_key: Option<String>,
   /// The registration's name.
   pub model: String,
   /// The answer's ceiling.
@@ -131,7 +137,8 @@ pub async fn judge(http: &HttpClient, config: &ClassifierConfig, memory: &Memory
       enable_thinking: false,
     },
   };
-  let answer = match http.post(&address).bearer_auth(key).json(&ask).send().await {
+  let asking = |bearer: &str| http.post(&address).bearer_auth(bearer).json(&ask).send();
+  let answer = match crate::config::under_keys(config.unit_key.as_deref(), &key, asking).await {
     Ok(answer) => answer,
     Err(why) => return Judgement::Unjudged(format!("{address}: {why}")),
   };
