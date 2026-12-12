@@ -160,6 +160,18 @@ relation = "editor"
 object = "brain/declaration:*"
 why = "The testbed unit declares and withdraws its own standing set in every agent's brain; a key stands for its own unit's set alone."
 
+[[relation]]
+subject = "service:attendance"
+relation = "editor"
+object = "brain/brain:*"
+why = "The attendance writes and reads the organisation brains."
+
+[[relation]]
+subject = "service:gate"
+relation = "viewer"
+object = "brain/stream:events"
+why = "The gate watches the events of the brains it reads."
+
 # no relation: the console's reader reads and writes a brain, and an agent reads the base and its organisation's
 # memory, as the delegation chain's kinds `brain.global` and `brain.organisation` say; the brain judges no person,
 # and its callers resolve the kinds (docs/design.md, 「The layers a reading takes」).
