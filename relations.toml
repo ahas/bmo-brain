@@ -59,6 +59,12 @@ object = "brain/room:*"
 why = "The receiver moves a room's subjects and memories when the room's number changes."
 
 [[relation]]
+subject = "service:brain"
+relation = "viewer"
+object = "brain/health:root"
+why = "`bmo-brain health`, the deployment's check of a release it has started, asks under the brain's key."
+
+[[relation]]
 subject = "service:testbed"
 relation = "viewer"
 object = "brain/health:root"
@@ -178,7 +184,6 @@ why = "The gate watches the events of the brains it reads."
 # key file.
 # no relation: the harness plugin (`bmo-brain mcp`) runs inside an agent's process on the token its registration
 # names, a file the tool environment writes with the owner's file mode.
-# no relation: `bmo-brain health` reads the service's own configuration for its token, an operator command on the host.
 # no relation: a holder without a key of its own presents the token the data root's `env/brain.env` holds when it
 # declares its set; that token stands until the tokens are removed.
 # no relation: the chain's kinds are declared on the account service under the service token with the brain's key

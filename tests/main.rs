@@ -9,6 +9,7 @@ mod brains;
 mod consolidation;
 mod events;
 mod fallback;
+mod health_command;
 mod held;
 mod history;
 mod holder_command;

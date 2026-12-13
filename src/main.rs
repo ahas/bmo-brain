@@ -219,28 +219,6 @@ async fn embed(config: &Config) -> Result<(), String> {
   Ok(())
 }
 
-async fn health(config: &Config) -> Result<(), String> {
-  let base = config.base_address();
-  let http = reqwest_client()?;
-  let client = BrainClient::new(&base, config.token.clone())?.with_http(http);
-  let health = client.health().await.map_err(|why| format!("{base}: {why}"))?;
-  if health.ready {
-    Ok(())
-  } else {
-    Err(format!(
-      "the service is not ready: {}",
-      health.reason.as_deref().unwrap_or("it gave no reason")
-    ))
-  }
-}
-
-fn reqwest_client() -> Result<bmo_brain_client::HttpClient, String> {
-  bmo_brain_client::HttpClient::builder()
-    .no_proxy()
-    .build()
-    .map_err(|why| format!("no HTTP client: {why}"))
-}
-
 async fn mcp(brain: &str, token: String) -> Result<(), String> {
   let server = BrainServer::new(BrainClient::new(brain, token)?);
   let served = server
@@ -349,7 +327,7 @@ async fn main() -> ExitCode {
       Err(why) => Err(why),
     },
     Verb::Health => match configured(config.as_ref()) {
-      Ok(config) => health(&config).await,
+      Ok(config) => bmo_brain::health::ask(&config).await,
       Err(why) => Err(why),
     },
     Verb::Embed => match configured(config.as_ref()) {
