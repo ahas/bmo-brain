@@ -43,8 +43,9 @@ pub struct EmbeddingConfig {
   /// The file holding the gateway's bearer key, read at each ask.
   pub key_file: PathBuf,
   /// Whether the gateway takes a unit's key: the brain's own is asked under first, the file's key where refused.
+  /// Unsaid, it is so where `key_file` is the platform gateway's own under the data root.
   #[serde(default)]
-  pub keyed: bool,
+  pub keyed: Option<bool>,
   /// The brain's key, read as the configuration is, where the gateway takes one.
   #[serde(skip)]
   pub unit_key: Option<String>,

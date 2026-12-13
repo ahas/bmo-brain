@@ -31,6 +31,9 @@ pub struct Config {
   pub console: Option<ConsoleConfig>,
 }
 
+/// The file under the data root holding the platform gateway's own key.
+pub const PLATFORM_GATEWAY_KEY: &str = "env/llm-gateway.key";
+
 /// The console bundle's settings (docs/boundary-api.md, 「The console bundle」).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,12 +59,18 @@ impl Config {
       .as_deref()
       .and_then(|root| bmo_chain::identity_key(root, crate::chain::NAMESPACE).ok());
 
+    // A setting that says nothing of `keyed`, as one written before the setting was, takes the key where its key
+    // file is the platform gateway's own under the data root.
+    let platform = config.data_root.as_deref().map(|root| root.join(PLATFORM_GATEWAY_KEY));
+    let takes_key =
+      |said: Option<bool>, key_file: &Path| said.unwrap_or_else(|| platform.as_deref() == Some(key_file));
+
     if let Some(embedding) = &mut config.embedding {
-      embedding.unit_key = key.clone().filter(|_| embedding.keyed);
+      embedding.unit_key = key.clone().filter(|_| takes_key(embedding.keyed, &embedding.key_file));
     }
 
     if let Some(classifier) = &mut config.classifier {
-      classifier.unit_key = key.filter(|_| classifier.keyed);
+      classifier.unit_key = key.filter(|_| takes_key(classifier.keyed, &classifier.key_file));
     }
 
     Ok(config)
