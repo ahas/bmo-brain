@@ -29,6 +29,12 @@ object = "brain/brain:*"
 why = "The calendar reads and writes the memories it keeps in an agent's brain."
 
 [[relation]]
+subject = "service:calendar"
+relation = "viewer"
+object = "brain/stream:events"
+why = "The calendar follows the events of the brains it keeps a realm's events in."
+
+[[relation]]
 subject = "service:web"
 relation = "editor"
 object = "brain/brain:*"
