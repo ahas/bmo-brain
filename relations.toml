@@ -181,8 +181,9 @@ why = "The gate watches the events of the brains it reads."
 # no relation: `bmo-brain health` reads the service's own configuration for its token, an operator command on the host.
 # no relation: a holder without a key of its own presents the token the data root's `env/brain.env` holds when it
 # declares its set; that token stands until the tokens are removed.
-# no relation: the chain's kinds are declared on the account service under the service token, an outgoing call to it.
-# no relation: the brain calls the LLM gateway for embeddings and the classifier under the gateway key file, an
-# outgoing call to a model service that is no principal of the platform.
+# no relation: the chain's kinds are declared on the account service under the service token with the brain's key
+# beside it, an outgoing call the account service's own relations admit.
+# no relation: the brain calls the model gateway for embeddings and the classifier under its own key, and under the
+# gateway key file where the key is refused, an outgoing call the agency unit's relations admit.
 # no relation: no call asks as `system:root` for `brain/stream:events`: the console reads the stream under its key, on the
 #   `service:web` line, or under the console's token until the item that removes it.

@@ -215,16 +215,19 @@ async fn keyed(brain: &Brain, key: &str, asked: callers::Asked) -> Result<Caller
   }
 }
 
-// The console bundle's own routes are the console's token's alone. The console's token reaches the manifest and
-// the words with no role, the routes the screen uses with an `Owner-Role` allowing the screen's, and nothing
-// else.
+// The console bundle's own routes refuse the service's token: the console's token reaches them, and a key that
+// holds what they ask. The console's token reaches the manifest and the words with no role, the routes the screen
+// uses with an `Owner-Role` allowing the screen's, and nothing else.
 async fn guarded(request: Request, next: Next) -> Response {
   let path = request.extensions().get::<MatchedPath>().map(MatchedPath::as_str).unwrap_or_default();
   if request.extensions().get::<Caller>() == Some(&Caller::Service)
     && console::console_only(request.method().as_str(), path)
   {
-    return ApiError::new(ErrorCode::Unauthorized, "The console's token alone reaches the console bundle.")
-      .into_response();
+    return ApiError::new(
+      ErrorCode::Unauthorized,
+      "The service's token does not reach the console bundle.",
+    )
+    .into_response();
   }
   if request.extensions().get::<Caller>() == Some(&Caller::Console) {
     match console::reach(request.method().as_str(), path) {

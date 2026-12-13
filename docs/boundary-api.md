@@ -40,7 +40,7 @@ the platform's `bmo` hands it no command.
 | token | `token` | the service's bearer token, which reaches every route but the console bundle's (「The console bundle」) |
 | console | `[console]` | the console bundle (「The console bundle」), where the brain serves one: `token`, the console's bearer token, which reaches what the screen uses; `bundle`, the folder the build of `client/` wrote the module, its stylesheet and its words into, the release's `console` where none is given; `calls`, the other services the screen calls through the console, each by the service name its own manifest gives it, which the manifest names under `calls`, none where none is given |
 | database | `database` | the address of the brain's own PostgreSQL database, which holds its tables and nothing else |
-| embedding | `[embedding]` | the embedding model the brain searches by meaning with (`docs/design.md`, 「Vectors」), none where it is not named: `address`, the LLM gateway's base address, whose `/v1/embeddings` it asks; `key_file`, the file holding the gateway's bearer key, read at each ask; `keyed`, whether the gateway takes the brain's key, asked first; `model`, the model name, `embedding` where none is given; `dims`, the vectors' length, 1024; `batch`, the most texts one ask carries, 32; `max_tokens`, where a text is cut by a conservative count (a CJK or Hangul character one token, any other three characters one), 480; `query_instruction`, the instruction a query is embedded after, `Given a question, retrieve memories that answer it`, none where it is empty; `retry_pause_ms`, how long the embedder waits before it asks the gateway again after an answer that gave no vectors, 30000; `unknown_model_pause_ms`, how long it waits before looking again after the first answer that it does not know the model, 60000, doubled for each such answer up to `unknown_model_pause_most_ms`, 3600000, and while that state stands a search asks the gateway nothing at all |
+| embedding | `[embedding]` | the embedding model the brain searches by meaning with (`docs/design.md`, 「Vectors」), none where it is not named: `address`, the LLM gateway's base address, whose `/v1/embeddings` it asks; `key_file`, the file holding the gateway's bearer key, read at each ask; `keyed`, whether the gateway takes the brain's key, asked first, and where unsaid whether `key_file` is `env/llm-gateway.key` under the data root, the platform gateway's own; `model`, the model name, `embedding` where none is given; `dims`, the vectors' length, 1024; `batch`, the most texts one ask carries, 32; `max_tokens`, where a text is cut by a conservative count (a CJK or Hangul character one token, any other three characters one), 480; `query_instruction`, the instruction a query is embedded after, `Given a question, retrieve memories that answer it`, none where it is empty; `retry_pause_ms`, how long the embedder waits before it asks the gateway again after an answer that gave no vectors, 30000; `unknown_model_pause_ms`, how long it waits before looking again after the first answer that it does not know the model, 60000, doubled for each such answer up to `unknown_model_pause_most_ms`, 3600000, and while that state stands a search asks the gateway nothing at all |
 | classifier | `[classifier]` | the chat model the candidates of the base are judged by (`docs/design.md`, 「Raising a memory to the base」), none where it is not named: `address`, the LLM gateway's base address, whose `/v1/chat/completions` it asks; `key_file`, the file holding the gateway's bearer key, read at each ask; `keyed`, as for `[embedding]`; `model`, the registration's name; `max_tokens`, the answer's ceiling, 400; `concurrency`, how many asks stand at once, 4 |
 | data root | `data_root` | the data root whose `env/brain.env` the brain's tool reads the service's address and token from; the `tool-env` verb writes it |
 | rules | `[rules]` | the numbers the brain reads by (`docs/design.md`), each with a default: `budget_tokens`, `vector_candidates` (how many rows nearest in meaning join a search's candidates, 40), `rrf_k` (the rank offset of Reciprocal Rank Fusion, 60), `hop_steps` (how many subject links recall's spreading crosses, 2), `hop_seeds` (how many of a step's strongest rows the next spreads from, 8), `hop_decay` (what a row reached across one link takes of the activation it was reached from, 0.5), `hop_fan_most` (the most live rows a subject is about for the spreading to cross it, 64), `hop_candidates` (the most rows one step adds, 40), `bm25_k1` (how far a matched stem's weight saturates with a row's length, 1.2), `bm25_b` (how much a row's length relative to the brain's mean weighs on a matched stem, 0.75), `mmr_lambda` (the weight recall's selection gives relevance against overlap with the rows already in, 0.7), `subject_cap`, `core_fact_cap` (the most facts of one speaker's sheet the core of a recall carries, 8), `hit_times_kept` (the most use moments a memory keeps, 64), `same_session_ms` (the span of one session, an hour: the window around a tag in the consolidation order), `tag_importance` (the importance at which an unconsolidated episode tags its room's episodes around it, 8), `misses_kept` (the most misses of its searches by words a brain keeps, the newest, 5000), `previous_value_days`, `condition_share` (the share of a condition's words a turn holds before it matches, 0.5), `consolidation_threshold`, `rumor_fade_days` (how long a live rumor stands neither used nor written before its rank fades, 30), `rumor_fade_weight` (what a faded rumor's fused score is multiplied by, 0.5), `duplicate_similarity` (the cosine at which two rows about one subject are a duplicate candidate, 0.88), `duplicate_word_share` (the stems' overlap at which they are, 0.6), `duplicate_rows_per_subject` (the newest rows of one subject compared, 400) |
@@ -142,7 +142,7 @@ first where it is read, as the farthest unit.
 ### Removing an account's or a unit's brains
 
 A caller deleting an account or an organisation unit for good lets go of the brains keyed to it (`docs/design.md`,
-「Whose a brain is」). The routes take the service's token alone; the console's is answered 403 `forbidden`. A key is 1 to 200 characters with no control character; any other is answered 400 `bad-request`.
+「Whose a brain is」). The routes take the service's token, or the key of a unit that holds `brain/removal:*` (「Who may call」); the console's token is answered 403 `forbidden`. A key is 1 to 200 characters with no control character; any other is answered 400 `bad-request`.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -158,7 +158,8 @@ An org brain's removal never reaches the base, whose keys are refused.
 ### Moving a room
 
 A room whose number changed is moved in every brain, of either kind, with one call (`docs/design.md`, 「Rooms,
-people and rules」). It takes the service's token alone; the console's is answered 403 `forbidden`.
+people and rules」). It takes the service's token, or the key of a unit that holds `brain/room:*` (「Who may call」); the console's
+token is answered 403 `forbidden`.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -186,8 +187,9 @@ people and rules」). It takes the service's token alone; the console's is answe
 A holder is a caller that leaves standing instructions in the brains its reach names, every agent's brain where it
 names none (`docs/design.md`, 「What a
 holder leaves」): its key is its own word for itself, 1 to 200 characters with no control character and no
-whitespace, which the brain keeps and never reads. These routes take the service's token alone; the console's
-is answered 403 `forbidden`.
+whitespace, which the brain keeps and never reads. These routes take the service's token, or the key of a unit that holds
+`brain/declaration:*`, for that unit's own set alone where it writes (「Who may call」); the console's token is
+answered 403 `forbidden`.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -486,9 +488,11 @@ layer's own bundle build.
   answered under a name carrying the first sixteen hexadecimal digits of the SHA-256 of their bytes. Where the
   folder holds no module, no words or no layer, every route of this section is `not-found`, so a console
   leaves the brain out.
-- **Which token reaches what.** The console's token alone reaches the routes of this section, as the contract
-  asks; the service's token is refused there 401 `unauthorized`. The console's token reaches the routes the
-  screen uses where the `Owner-Role` header allows `administrator`, and no other route. The OpenAPI document
+- **Which token reaches what.** The console's token reaches the routes of this section, as the contract asks,
+  and so does the key of a unit that holds `viewer` on `brain/console:bundle`, the console's own; the
+  service's token is refused there 401 `unauthorized`. The console's token reaches the routes the screen uses
+  where the `Owner-Role` header allows `administrator`, and no other route. A console calling under its key is
+  judged by its relations alone (「Who may call」), and its own relay holds the reader to the manifest's role. The OpenAPI document
   states each route's reach for the console's token under `x-console`, `open`, `screen` or `closed`, and marks
   the routes the service's token does not reach with `x-console-only`.
 - **The routes the screen uses:** `GET /brains` and `GET /brains/{brainId}`; under a brain, the reads of subjects
@@ -550,7 +554,8 @@ words. Each is a flag, `narrowing`, true by default, with rules, at the levels `
 `WEB_TOKEN_FILE` names, each read from the command's environment and else from `env/web.env` under the
 configuration's data root, a file of `KEY=VALUE` lines whose value stands verbatim after its first `=`. Where
 neither names an address, it declares nothing, says so and ends 0, as a deployment with no account service
-resolves every kind to its default. A deployment runs it after the service is up.
+resolves every kind to its default. The brain's own key goes beside the token in `Caller-Key`, where the data
+root holds one. A deployment runs it after the service is up.
 
 ## Raising candidates
 
