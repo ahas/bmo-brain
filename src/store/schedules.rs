@@ -25,7 +25,7 @@ use crate::config::ScheduleConfig;
 use crate::schedule::{
   self, Beside, Context, DayHoliday, Defaults, Due, GivenTurns, Heard, HeldBack, HeldSignal, LateRing,
   Name, Next, SourceTurn, Told, Worked, Year, beside_late, held, holiday, late_rings, machine_zone, next,
-  next_ahead, own_turns, rang_beside_late, rang_pulled,
+  next_ahead, own_turns, passed_over, rang_beside_late, rang_pulled,
 };
 
 /// How long the turns given beside a late ring stay known once the other promise shows it no more.
@@ -79,6 +79,8 @@ impl Default for Scheduling {
   }
 }
 
+type PassedTurns = BTreeMap<i64, BTreeSet<i64>>;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Counted {
   pub last: Option<i64>,
@@ -90,6 +92,9 @@ pub(super) struct Counted {
   /// The turns a `near` rule gave beside late rings of the other promise, and when each rang.
   #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   pub given: GivenTurns,
+  /// The turns of a `near` rule with a `count` once read past unrung, by the other's ring: they take no place.
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub passed: PassedTurns,
   /// The last turn of a `near` rule, which the other promise no longer shows once it is closed, held back or changed.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub beside: Option<Beside>,
@@ -206,6 +211,8 @@ pub(super) struct Facts {
   pub rang: BTreeMap<usize, BTreeMap<String, i64>>,
   /// What each `near` rule gave beside late rings (`Counted::given`).
   pub given: BTreeMap<usize, GivenTurns>,
+  /// The turns of each `near` rule once read past unrung (`Counted::passed`).
+  pub passed: BTreeMap<usize, PassedTurns>,
   /// The last turn each `near` rule rang (`Counted::beside`).
   pub beside: BTreeMap<usize, Beside>,
   done: BTreeMap<usize, i64>,
@@ -474,6 +481,29 @@ impl Facts {
     Ok(())
   }
 
+  /// Notes the turns a reading up to `upto` passes over unrung, before a later ring hides that they were.
+  pub fn pass(&mut self, schedule: &Schedule, upto: i64) -> Held<()> {
+    for (near, rule) in schedule.rules.iter().enumerate() {
+      if rule.near.is_none() {
+        continue;
+      }
+
+      let passed = passed_over(schedule, near, upto, self).map_err(|why| Fault::Failed(why.0))?;
+      for (found, turn) in passed {
+        self.passed.entry(near).or_default().entry(found).or_default().insert(turn);
+      }
+    }
+    self.forget();
+    Ok(())
+  }
+
+  /// What was passed over of the rule at `rule`, less what is beside a ring too long gone to be given again.
+  pub fn passed_now(&self, rule: usize, at: i64, given: &GivenTurns) -> PassedTurns {
+    let mut passed = self.passed.get(&rule).cloned().unwrap_or_default();
+    passed.retain(|found, _| *found > at - GIVEN_MS || given.contains_key(found));
+    passed
+  }
+
   /// What `keep` kept of the rule at `rule`, less the signals that are themselves no longer kept.
   pub fn kept(&self, schedule: &Schedule, rule: usize) -> BTreeMap<String, i64> {
     let mut kept = self.rang(rule);
@@ -599,6 +629,11 @@ impl Context for Facts {
 
   fn read_at(&self) -> Option<i64> {
     self.marks.map(|marks| marks.read_at)
+  }
+
+  fn passed(&self, rule: usize, found: i64, turn: i64) -> bool {
+    let turns = self.passed.get(&rule).and_then(|passed| passed.get(&found));
+    turns.is_some_and(|turns| turns.contains(&turn))
   }
 
   fn turn_told(&self, of: &NearSource, edge: Edge, at: i64) -> Option<i64> {
@@ -906,6 +941,7 @@ pub(super) async fn facts(
     facts.told = state.told.0.iter().map(|(rule, counted)| (*rule, told(counted))).collect();
     facts.rang = state.told.0.iter().map(|(rule, counted)| (*rule, counted.rang.clone())).collect();
     facts.given = state.told.0.iter().map(|(rule, counted)| (*rule, counted.given.clone())).collect();
+    facts.passed = state.told.0.iter().map(|(rule, counted)| (*rule, counted.passed.clone())).collect();
     facts.beside = state
       .told
       .0
@@ -1126,7 +1162,9 @@ async fn reckon(conn: &mut PgConnection, brain_id: i64, lineage: i64, at: i64) -
     for (place, rule) in schedule.rules.iter().enumerate().filter(|(_, rule)| rule.near.is_some()) {
       let was = state.rules.0.iter().position(|was| was.near == rule.near && was.zone == rule.zone);
       if let Some(counted) = was.and_then(|was| state.told.0.get(&was)) {
-        started.told.0.entry(place).or_default().given = counted.given.clone();
+        let started = started.told.0.entry(place).or_default();
+        started.given = counted.given.clone();
+        started.passed = counted.passed.clone();
       }
     }
   }

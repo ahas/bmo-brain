@@ -272,6 +272,12 @@ pub trait Context {
     None
   }
   /// When the first of the signals was told that another's turn at `at` rings for; none where no signal gives it.
+  /// Whether the turn at `turn` of the `near` rule at `rule`, beside the other's at `found`, was once read past
+  /// unrung (`passed_over`).
+  fn passed(&self, _rule: usize, _found: i64, _turn: i64) -> bool {
+    false
+  }
+
   fn turn_told(&self, _of: &NearSource, _edge: Edge, _at: i64) -> Option<i64> {
     None
   }
@@ -606,6 +612,23 @@ pub fn rang_beside_late(
       .rules
       .get(rule)
       .is_some_and(|given| rules::near_late_rung(&scan, rule, given).iter().any(|ring| ring.at == at)),
+  )
+}
+
+/// The turns of the `near` rule at `rule` beside late rings that a reading up to `upto` passes over unrung, each by
+/// the other's ring and its own moment: they take no place of its `count`, whenever it rings next.
+pub fn passed_over(
+  schedule: &Schedule,
+  rule: usize,
+  upto: i64,
+  context: &dyn Context,
+) -> Result<Vec<(i64, i64)>, Invalid> {
+  let scan = Scan::new(schedule, context)?;
+  Ok(
+    schedule
+      .rules
+      .get(rule)
+      .map_or_else(Vec::new, |given| rules::passed_over(&scan, rule, given, upto)),
   )
 }
 

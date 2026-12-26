@@ -540,14 +540,22 @@ impl<'a, 'b> NearTurns<'a, 'b> {
     })
   }
 
-  /// Whether it was read past unrung since the rule last rang, or before its rules were set.
+  /// Whether it was read past unrung and takes no place.
   fn silent(&self, given: &NearTurn) -> bool {
+    let Some(cursor) = self.scan.context.cursor() else { return false };
+    let once = !given.rung
+      && given.at.is_some_and(|at| at < cursor)
+      && self.scan.context.passed(self.index, given.found, given.turn);
+    once || self.unrung_before(given, cursor)
+  }
+
+  /// Whether it is unrung before `upto`, since the rule last rang or before its rules were set.
+  fn unrung_before(&self, given: &NearTurn, upto: i64) -> bool {
     let last = self.scan.context.told(self.index).last;
     let settled = self.scan.context.settled_at();
-    let read_past = given.at.zip(self.scan.context.cursor()).filter(|(at, cursor)| at < cursor);
     !given.rung
-      && read_past.is_some_and(|(at, _)| {
-        last.is_none_or(|last| at > last) || settled.is_some_and(|settled| at <= settled)
+      && given.at.is_some_and(|at| {
+        at < upto && (last.is_none_or(|last| at > last) || settled.is_some_and(|settled| at <= settled))
       })
   }
 
@@ -602,6 +610,17 @@ impl<'a, 'b> NearTurns<'a, 'b> {
     turns.extend(own);
     turns
   }
+}
+
+/// `schedule::passed_over`.
+pub(super) fn passed_over(scan: &Scan, index: usize, rule: &Rule, upto: i64) -> Vec<(i64, i64)> {
+  let Some(near) = rule.near.as_ref().filter(|_| rule.count.is_some()) else {
+    return Vec::new();
+  };
+  let turns = NearTurns::new(scan, index, rule, near);
+  let given = turns.by_ring();
+  let passed = given.values().flatten().filter(|given| turns.unrung_before(given, upto));
+  passed.map(|given| (given.found, given.turn)).collect()
 }
 
 /// `schedule::rang_pulled`.

@@ -91,6 +91,7 @@ pub(super) async fn ring_state(
 
     // What a chain counts its next turn from, were this one told now.
     let told = if at - due.at > LATE_MS { at } else { due.at };
+    read.pass(schedule, due.at)?;
     for rule in &due.rules {
       let mut counted = read.told(*rule);
       counted.last = Some(told);
@@ -135,6 +136,11 @@ pub(super) async fn ring_state(
     if !given.is_empty() {
       told.entry(*rule).or_default().given = given.clone();
     }
+  }
+  for rule in read.passed.keys() {
+    let given = read.given.get(rule).cloned().unwrap_or_default();
+    let passed = read.passed_now(*rule, last.at, &given);
+    told.entry(*rule).or_default().passed = passed;
   }
   let open = Open {
     turn,
