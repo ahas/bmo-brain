@@ -278,6 +278,8 @@ struct Window {
   ringing: BTreeMap<i64, Vec<Ringing>>,
   /// Past this moment a turn not read could still come before one that was.
   settled: i64,
+  /// Whether a rule may have stopped short of turns it has before `settled`.
+  cut: bool,
 }
 
 /// One schedule being read.
@@ -445,6 +447,7 @@ impl<'a> Scan<'a> {
     let mut ringing: BTreeMap<i64, Vec<Ringing>> = BTreeMap::new();
     let mut read_to = after.saturating_sub(margin);
     let mut width = margin + 2 * DAY_MS;
+    let mut cut = false;
     let (found, reaches, settled) = loop {
       let hi = read_to.max(after).saturating_add(width);
       let mut turns = Vec::new();
@@ -455,6 +458,7 @@ impl<'a> Scan<'a> {
         .enumerate()
         .map(|(index, rule)| rules::read(self, index, rule, after, (read_to, hi), &mut turns))
         .collect();
+      cut |= turns.len() > rules::WALK || reaches.contains(&Reach::Unfound);
       for turn in turns {
         let Some((at, unconfirmed)) = self.placed(&turn) else { continue };
         ringing.entry(at).or_default().push(Ringing {
@@ -488,6 +492,7 @@ impl<'a> Scan<'a> {
       next,
       ringing,
       settled,
+      cut,
     }
   }
 }
@@ -521,8 +526,8 @@ pub fn next(schedule: &Schedule, after: i64, context: &dyn Context) -> Result<Ne
 }
 
 /// `next`, with the moments of the turns after `after` that the same reading settled, the first of them that turn's.
-/// None where the turns hang on the moment they are read from: with `unless`, in a pause without an end, and for a
-/// signal's rule that rings once or has a `count`.
+/// None where the turns hang on the moment they are read from: with `unless`, in a pause without an end, for a
+/// signal's rule that rings once or has a `count`, and where a rule had more turns than one reading walks.
 pub fn next_ahead(
   schedule: &Schedule,
   after: i64,
@@ -542,7 +547,7 @@ pub fn next_ahead(
     return Ok((next(schedule, after, context)?, Vec::new()));
   };
   let window = scan.window(from);
-  let moments = scan.moments(from, &window);
+  let moments = if window.cut { Vec::new() } else { scan.moments(from, &window) };
 
   Ok((window.next, moments))
 }

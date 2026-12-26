@@ -50,7 +50,7 @@ pub(super) enum Reach {
 }
 
 /// The most turns or steps one reading walks through.
-const WALK: usize = 500_000;
+pub(super) const WALK: usize = 500_000;
 
 /// One rule being read for the turns after `lo` up to `hi`.
 struct Reading<'a, 'b> {

@@ -972,3 +972,22 @@ fn the_turns_one_reading_settles_are_those_found_one_by_one() {
     after = *moments.last().expect("a daily rule gives turns");
   }
 }
+
+/// A reading that stopped short of a rule's turns settles none, or those of another rule would be read past them.
+#[test]
+fn a_reading_cut_short_settles_no_turns() {
+  let minutely = |until: Option<&str>| {
+    let mut rule = json!({ "every": { "unit": "minute", "n": 1 }, "start": "2026-11-01T00:00" });
+    if let Some(until) = until {
+      rule["until"] = json!(until);
+    }
+    rule
+  };
+  // Enough turns before the last rule that one reading never reaches the end of it.
+  let mut rules = vec![minutely(Some("2027-01-13T00:00")); 7];
+  rules.push(minutely(None));
+  let schedule = settled(json!({ "rules": rules, "shift": "before", "also": ["2027-01-21T12:00"] }));
+
+  let (_, moments) = next_ahead(&schedule, written(), &World::default()).expect("a readable schedule");
+  assert_eq!(moments, Vec::<i64>::new());
+}
