@@ -1329,7 +1329,7 @@ fn near_late(scan: &Scan, index: usize, rule: &Rule) -> Vec<LateRing> {
     let stands = !added && last.is_some_and(|last| at <= last) && beside.rests(given.turn) == Some(at);
     // One `shift` pulled rings after the moment it was pulled to, which those near it still count from.
     let moved = scan.change(given.turn).is_some();
-    let pulled = beside.rests(given.turn).filter(|to| !added && !moved && *to < at);
+    let pulled = beside.rests(given.turn).filter(|to| !added && !moved && *to < at && *to != given.turn);
     for late in beside.late.get(&given.found).into_iter().flatten() {
       let own = late.own.filter(|_| stands).map(|own| beside.after(own));
       let own = own.and_then(|own| Some(scan.rests(beside.zone, own, Moves::AsSaid)?.0));
