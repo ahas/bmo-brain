@@ -460,9 +460,11 @@ impl Facts {
         given.insert(turn.turn, Some(due.at));
       }
     }
-    // One `shift` had taken behind the reading is a late ring to what is heard after it.
+    // One `shift` had taken behind the reading is a late ring to the signals this promise has yet to hear.
+    let listens = schedule.rules.iter().any(|rule| rule.on.is_some());
     for near in due.rules.iter().filter(|near| rule(**near).is_some_and(|rule| rule.near.is_some())) {
-      let late = rang_pulled(schedule, *near, due.at, self).map_err(|why| Fault::Failed(why.0))?;
+      let late =
+        listens && rang_pulled(schedule, *near, due.at, self).map_err(|why| Fault::Failed(why.0))?;
       self.beside.insert(*near, Beside { at: due.at, late });
     }
 
