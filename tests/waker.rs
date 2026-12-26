@@ -3565,3 +3565,25 @@ async fn a_chain_beside_a_late_ring_keeps_to_its_count() {
   world.told_by(&[moment(9, "09:00"), moment(9, "10:00"), moment(12, "09:00")]).await;
   assert_eq!(world.times("Write it down"), 1);
 }
+
+#[tokio::test]
+async fn a_signal_told_after_a_turn_shift_pulled_rang_is_not_lost_with_that_turn() {
+  let world = World::new().await;
+  let source = json!({ "rules": [hourly(None), once("2090-01-30T09:00")["rules"][0]] });
+  let source = world.promise("Look at the deployment", source).await;
+  let mut value = weekdays_near(source, 20);
+  value["shift"] = json!("before");
+  let sent = json!({ "on": { "event": "sent", "each": true, "offset": { "hours": 1 } },
+    "start": "2020-01-01T00:00" });
+  value["rules"].as_array_mut().unwrap().push(sent);
+  world.promise("Tell the team", value).await;
+  world.read_back_to(moment(1, "09:00"), moment(6, "16:55")).await;
+  world.told_at("first", moment(7, "07:29"), moment(7, "07:29")).await;
+  world.told_by(&[moment(7, "07:29")]).await;
+  assert_eq!(world.times("Tell the team"), 1);
+
+  // Its turn, Friday's 13:00, is behind that ring, and it is told of on a Saturday.
+  world.told_of("sent", "second", moment(6, "17:00"), moment(7, "10:00")).await;
+  world.told_by(&[moment(7, "10:00"), moment(9, "10:00"), moment(12, "12:00")]).await;
+  assert_eq!(world.times("Tell the team"), 2);
+}
