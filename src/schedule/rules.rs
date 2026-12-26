@@ -623,6 +623,26 @@ pub(super) fn passed_over(scan: &Scan, index: usize, rule: &Rule, upto: i64) -> 
   passed.map(|given| (given.found, given.turn)).collect()
 }
 
+/// `schedule::told_behind`.
+pub(super) fn told_behind(scan: &Scan, index: usize, rule: &Rule, at: i64) -> Option<i64> {
+  let near = rule.near.as_ref()?;
+  let turns = NearTurns::new(scan, index, rule, near);
+  let mut from = times::moved(turns.zone, at, back(near.offset)).saturating_sub(SHIFT_REACH);
+  while let SourceTurn::At(found) = scan.context.source_turn(&near.of, near.edge, from) {
+    let turn = turns.after(found);
+    if found <= from || turn > at.saturating_add(SHIFT_REACH) {
+      break;
+    }
+
+    if turn == at || turns.rests(turn) == Some(at) {
+      return scan.context.turn_told(&near.of, near.edge, found);
+    }
+    from = found;
+  }
+
+  None
+}
+
 /// `schedule::rang_pulled`.
 pub(super) fn rang_pulled(scan: &Scan, index: usize, rule: &Rule, at: i64) -> bool {
   let pulls = scan.schedule.shift == Some(Shift::Before);

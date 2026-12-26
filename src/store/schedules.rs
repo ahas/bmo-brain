@@ -25,7 +25,7 @@ use crate::config::ScheduleConfig;
 use crate::schedule::{
   self, Beside, Context, DayHoliday, Defaults, Due, GivenTurns, Heard, HeldBack, HeldSignal, LateRing,
   Name, Next, SourceTurn, Told, Worked, Year, beside_late, held, holiday, late_rings, machine_zone, next,
-  next_ahead, own_turns, passed_over, rang_beside_late, rang_pulled,
+  next_ahead, own_turns, passed_over, rang_beside_late, rang_pulled, told_behind,
 };
 
 /// How long the turns given beside a late ring stay known once the other promise shows it no more.
@@ -642,10 +642,16 @@ impl Context for Facts {
     let Ok(Next::Due(due)) = next(read, at - 1, source.facts.as_ref()) else { return None };
     let signals = due.signals.iter().filter(|_| due.at == at);
     let heard = |id: &str| source.facts.signals.iter().find(|noted| noted.id == id);
-    signals
+    let told = signals
       .flat_map(|(_, ids)| ids.split('+'))
       .filter_map(|id| Some(heard(id)?.heard_at))
-      .min()
+      .min();
+    // A turn of a `near` promise names no signal itself.
+    let behind = || {
+      let rules = due.rules.iter().filter(|_| due.at == at);
+      rules.filter_map(|rule| told_behind(read, *rule, at, source.facts.as_ref())).min()
+    };
+    told.or_else(behind)
   }
 
   fn done(&self, rule: usize) -> Option<i64> {

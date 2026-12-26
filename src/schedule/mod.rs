@@ -615,6 +615,12 @@ pub fn rang_beside_late(
   )
 }
 
+/// When the signal was heard that the turn at `at` of the `near` rule at `rule` stands on.
+pub fn told_behind(schedule: &Schedule, rule: usize, at: i64, context: &dyn Context) -> Option<i64> {
+  let scan = Scan::new(schedule, context).ok()?;
+  rules::told_behind(&scan, rule, schedule.rules.get(rule)?, at)
+}
+
 /// The turns of the `near` rule at `rule` beside late rings that a reading up to `upto` passes over unrung, each by
 /// the other's ring and its own moment: they take no place of its `count`, whenever it rings next.
 pub fn passed_over(
