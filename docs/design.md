@@ -1265,9 +1265,9 @@ a `pending` row does not ring, and an org brain takes none.
   near another promise gives a place to each ring of that one, in the order they rang, though `except` drops the turn
   beside it; all the turns beside one late ring share its place, and turns of one moment share one. No place is taken
   where every turn beside a late ring was read past unrung since the rule last rang or before its rules were set, which
-  the row keeps, nor where the other promise itself so read past its turn. No turn rings once turns beside as many
-  other rings as the `count` have their places: a later ring never takes the place of an earlier one, so that one
-  ring counts once and the `count` holds. A turn counted from
+  the row keeps, nor where the other promise itself so read past its turn. Nor does a turn ring where turns beside as many
+  other rings as the `count` ring already: a later ring never takes the place of an earlier one, so that one ring
+  counts once. A turn counted from
   a signal's own moment rings where turns beside fewer rings than the `count` have rung, though the places are taken.
   Beside a ring of the other that was itself counted so, no place is taken, so in a chain of three the last may ring
   more often than its `count`. Once a pause of that other promise is lifted, its turns from before the pause may no
