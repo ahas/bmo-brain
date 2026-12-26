@@ -513,7 +513,34 @@ impl<'a, 'b> NearTurns<'a, 'b> {
       turn,
       at,
       rung: false,
+      at_once: false,
     }
+  }
+
+  /// The turn to ring at `rings` where `shift` took `turn`, beside the other's at `found`, behind the reading, and
+  /// this schedule was not read since a signal of that one was told: at `rings`, or with none, as that signal was told.
+  fn pulled(&self, found: i64, turn: i64, rings: Option<i64>) -> Option<NearTurn> {
+    let (cursor, read_at) = (self.scan.context.cursor()?, self.scan.context.read_at()?);
+    let behind = turn > cursor && self.rests(turn)? <= cursor;
+    if !behind || self.scan.change(turn).is_some() {
+      return None;
+    }
+
+    let told = self.scan.context.turn_told(&self.near.of, self.near.edge, found)?;
+    (told > read_at).then_some(NearTurn {
+      found,
+      turn,
+      at: Some(rings.unwrap_or(told)),
+      rung: false,
+      at_once: true,
+    })
+  }
+
+  /// Whether it was read past unrung since the rule last rang.
+  fn silent(&self, given: &NearTurn) -> bool {
+    let last = self.scan.context.told(self.index).last;
+    let read_past = given.at.zip(self.scan.context.cursor()).filter(|(at, cursor)| at < cursor);
+    !given.rung && read_past.is_some_and(|(at, _)| last.is_none_or(|last| at > last))
   }
 
   /// Those that rang beside the ring at `found`.
@@ -533,6 +560,7 @@ impl<'a, 'b> NearTurns<'a, 'b> {
         turn,
         at: Some(rung),
         rung: true,
+        at_once: false,
       }
     });
     rung.collect()
@@ -559,7 +587,8 @@ impl<'a, 'b> NearTurns<'a, 'b> {
       .collect();
     let moved = own.iter().any(|own| self.moved(found, own.turn).is_some());
     if turns.is_empty() && self.rests(ring).is_some() && !moved {
-      return vec![self.unrung(found, ring)];
+      let pulled = self.pulled(found, ring, Some(found));
+      return vec![pulled.unwrap_or_else(|| self.unrung(found, ring))];
     }
 
     turns.extend(own);
@@ -594,7 +623,13 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
   // Those the other promise rings only for the signal's own moment.
   let added = |found: &i64| turns.late.get(found).is_some_and(|rings| rings.iter().any(|ring| ring.added));
   let mut late = BesideRings::clone(&turns.by_ring());
-  late.retain(|_, given| !given.is_empty());
+  // The other's rings whose turns were all read past: they take no place.
+  let silent: BTreeSet<i64> = late
+    .iter()
+    .filter(|(_, given)| !given.is_empty() && given.iter().all(|given| turns.silent(given)))
+    .map(|(found, _)| *found)
+    .collect();
+  late.retain(|found, given| !given.is_empty() && !silent.contains(found));
   // The turns that ring, each by the ring of the other it is beside, which takes one place whatever turns it gives:
   // those that rang beside a late ring first, whatever comes before them.
   let mut ringing = BTreeMap::new();
@@ -637,13 +672,14 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
     // One `except` drops takes a place too, but none a turn counted from a signal's own moment, or one at the moment
     // of another.
     let placed = places > 0;
-    if counted && shown && turns.within(turn) && !added && !again {
+    if counted && shown && turns.within(turn) && !added && !again && !silent.contains(&found) {
       places = places.saturating_sub(1);
     }
     let mut rings = |given: i64| {
       let taken: BTreeSet<i64> = ringing.values().copied().collect();
       let free = ringing.contains_key(&given) || taken.contains(&found) || taken.len() < count;
-      let rings = if given == turn && !added { placed } else { free };
+      // An ordinary turn needs a place of its own, and no turn rings past the `count`.
+      let rings = free && (placed || given != turn || added);
       if rings && shown {
         ringing.entry(given).or_insert(found);
       }
@@ -655,9 +691,13 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
           beyond |= !ring_beside_late(reading, given);
         }
       }
-    } else if !turns.late.contains_key(&found) && turns.rests(turn).is_some() && (!counted || rings(turn)) {
-      beyond |= turn > reading.hi;
-      reading.moment(Name::At(turn), turn, Moves::AsSaid);
+    } else if !turns.late.contains_key(&found)
+      && !silent.contains(&found)
+      && turns.rests(turn).is_some()
+      && (!counted || rings(turn))
+    {
+      let given = turns.pulled(found, turn, None).unwrap_or_else(|| turns.unrung(found, turn));
+      beyond |= !ring_beside_late(reading, given);
     }
     if late.is_empty() && places == 0 {
       return if beyond { Reach::More } else { Reach::Ended };
@@ -669,7 +709,7 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
 
 /// Takes a turn beside a late ring, one that rang as it did, and says whether it is not past `hi`.
 fn ring_beside_late(reading: &mut Reading, given: NearTurn) -> bool {
-  let (at, moves) = match given.at.filter(|_| given.rung) {
+  let (at, moves) = match given.at.filter(|_| given.rung || given.at_once) {
     Some(rung) => (rung, Moves::Rung),
     None => (given.turn, Moves::AsSaid),
   };
@@ -677,8 +717,8 @@ fn ring_beside_late(reading: &mut Reading, given: NearTurn) -> bool {
     return false;
   }
 
-  // One that rang met `until` by its own turn.
-  let until = if given.rung { reading.until.take() } else { None };
+  // One that rang, or rings at once, met `until` by its own turn.
+  let until = if given.rung || given.at_once { reading.until.take() } else { None };
   reading.moment(Name::At(at), at, moves);
   reading.until = reading.until.or(until);
   true
@@ -711,6 +751,9 @@ struct Stand {
   told: Option<i64>,
   /// Whether `except` judges it by the day of its own turn, whatever day it rings on.
   own_day: bool,
+  /// Whether it rings as it was told, a day off or not: a turn beside another's ring, counted from a signal's own
+  /// moment, took the reading past its turn.
+  at_once: bool,
 }
 
 impl Stand {
@@ -723,6 +766,7 @@ impl Stand {
       floor: self.floor.max(other.floor),
       told: self.told.max(other.told),
       own_day: self.own_day || other.own_day,
+      at_once: self.at_once || other.at_once,
     }
   }
 }
@@ -746,6 +790,8 @@ struct Listening<'a, 'b> {
   overtaken: bool,
   /// When those told late that rang would have, a whole offset after the telling.
   waited: Arc<[i64]>,
+  /// Whether what was read last is a `near` turn counted from a signal's own moment, once asked.
+  read_to_an_added_turn: OnceCell<bool>,
   /// What was heard of each signal, oldest first.
   found: Vec<Vec<Awaited>>,
 }
@@ -771,6 +817,7 @@ impl<'a, 'b> Listening<'a, 'b> {
       } else {
         Arc::default()
       },
+      read_to_an_added_turn: OnceCell::new(),
       found: Vec::new(),
     };
     let wanted = wanted(on);
@@ -811,10 +858,27 @@ impl<'a, 'b> Listening<'a, 'b> {
       floor: heard.earliest.map(|told| told.max(self.scan.resumes().unwrap_or(i64::MIN))),
       told: heard.earliest,
       own_day: !heard.judged_by.is_empty(),
+      at_once: false,
     };
+    stand.at_once =
+      heard.unread.is_some() && self.owed_its_day(stand) && self.passed_by_an_added_turn(stand);
     stand.own_day |= self.owed_its_day(stand);
     let stand = self.unread(stand, heard.held);
     Awaited { heard, stand }
+  }
+
+  /// Whether the reading stands at a `near` turn counted from a signal's own moment, at or past its own turn.
+  fn passed_by_an_added_turn(&self, stand: Stand) -> bool {
+    let Some(cursor) = self.scan.context.cursor() else { return false };
+    let read = || {
+      let mut rules = self.scan.schedule.rules.iter().enumerate();
+      rules.any(|(index, rule)| {
+        near_late_rung(self.scan, index, rule)
+          .iter()
+          .any(|ring| ring.added && ring.at == cursor)
+      })
+    };
+    self.rests((stand.turn, Moves::AsSaid)) <= cursor && *self.read_to_an_added_turn.get_or_init(read)
   }
 
   /// Where one held back whose turn was read past, as where its pause was lifted, may stand: from then on.
@@ -859,6 +923,10 @@ impl<'a, 'b> Listening<'a, 'b> {
     if stand.own_day && self.rung(own).is_none() {
       own.1 = Moves::Kept;
     }
+    if stand.at_once && own.0 == floor {
+      return (floor, Moves::Rung);
+    }
+
     let unread = self.scan.context.cursor().map_or(floor, |cursor| cursor + 1);
     let soonest = unread.max(self.scan.resumes().unwrap_or(i64::MIN));
     let counted = [stand.order, stand.waited].map(|at| (at, Moves::AsSaid));
@@ -957,7 +1025,7 @@ impl<'a, 'b> Listening<'a, 'b> {
     let (at, moves) = self.given(stand);
     let rung = self.rung((at, moves));
     let day_off = moves != Moves::AsSaid && rung.is_some_and(|rung| rung > at);
-    !endless && rung.is_some() && (day_off || self.owes(told))
+    !endless && rung.is_some() && (day_off || stand.at_once || self.owes(told))
   }
 
   /// Whether every signal the rule waits for was heard, and for one that rings once, its turn had not gone by before

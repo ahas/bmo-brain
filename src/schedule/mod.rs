@@ -202,6 +202,8 @@ pub struct NearTurn {
   /// When it rings or rang; none for one skipped.
   pub at: Option<i64>,
   pub rung: bool,
+  /// Whether it rings at `at` whatever its day, `shift` having taken the turn behind the reading before it was told of.
+  pub at_once: bool,
 }
 
 /// The turns of a `near` rule beside late rings, by when the other promise rang.
@@ -259,6 +261,14 @@ pub trait Context {
   }
   /// The last turn that was rung or read past; none for a schedule not read before.
   fn cursor(&self) -> Option<i64> {
+    None
+  }
+  /// When the schedule was last read; none for one not read before.
+  fn read_at(&self) -> Option<i64> {
+    None
+  }
+  /// When the first of the signals was told that another's turn at `at` rings for; none where no signal gives it.
+  fn turn_told(&self, _of: &NearSource, _edge: Edge, _at: i64) -> Option<i64> {
     None
   }
   /// When a turn of the rule at `rule` was last said to be done.

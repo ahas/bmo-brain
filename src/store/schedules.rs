@@ -595,6 +595,22 @@ impl Context for Facts {
     self.marks.map(|marks| marks.cursor)
   }
 
+  fn read_at(&self) -> Option<i64> {
+    self.marks.map(|marks| marks.read_at)
+  }
+
+  fn turn_told(&self, of: &NearSource, edge: Edge, at: i64) -> Option<i64> {
+    let (_, source) = self.sources.iter().find(|(named, _)| named == of)?;
+    let read = source.schedule.as_ref().filter(|_| edge != Edge::Done)?;
+    let Ok(Next::Due(due)) = next(read, at - 1, source.facts.as_ref()) else { return None };
+    let signals = due.signals.iter().filter(|_| due.at == at);
+    let heard = |id: &str| source.facts.signals.iter().find(|noted| noted.id == id);
+    signals
+      .flat_map(|(_, ids)| ids.split('+'))
+      .filter_map(|id| Some(heard(id)?.heard_at))
+      .min()
+  }
+
   fn done(&self, rule: usize) -> Option<i64> {
     self.done.get(&rule).copied()
   }
