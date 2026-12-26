@@ -640,7 +640,9 @@ pub(super) fn told_behind(scan: &Scan, index: usize, rule: &Rule, at: i64) -> Op
     }
 
     let pulled = || turns.pulled(found, turn, None).is_some_and(|given| given.at == Some(at));
-    if turn == at || turns.rests(turn) == Some(at) || pulled() {
+    // One `shift` left at its own moment is behind no reading for it.
+    let moved = turns.rests(turn) != Some(turn);
+    if moved && (turn == at || turns.rests(turn) == Some(at) || pulled()) {
       return scan.context.turn_told(&near.of, near.edge, found).map(|told| told.at);
     }
     from = found;
