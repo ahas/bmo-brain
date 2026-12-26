@@ -633,7 +633,7 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
     .filter(|(_, given)| !given.is_empty() && given.iter().all(|given| turns.silent(given)))
     .map(|(found, _)| *found)
     .collect();
-  late.retain(|found, given| !given.is_empty() && !silent.contains(found));
+  late.retain(|_, given| !given.is_empty());
   // The turns that ring, each by the ring of the other it is beside, which takes one place whatever turns it gives:
   // those that rang beside a late ring first, whatever comes before them.
   let mut ringing = BTreeMap::new();
@@ -684,7 +684,7 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
       let free = ringing.contains_key(&given) || taken.contains(&found) || taken.len() < count;
       // An ordinary turn needs a place of its own, and no turn rings past the `count`.
       let rings = free && (placed || given != turn || added);
-      if rings && shown {
+      if rings && shown && !silent.contains(&found) {
         ringing.entry(given).or_insert(found);
       }
       rings
@@ -695,11 +695,7 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
           beyond |= !ring_beside_late(reading, given);
         }
       }
-    } else if !turns.late.contains_key(&found)
-      && !silent.contains(&found)
-      && turns.rests(turn).is_some()
-      && (!counted || rings(turn))
-    {
+    } else if !turns.late.contains_key(&found) && turns.rests(turn).is_some() && (!counted || rings(turn)) {
       let given = turns.pulled(found, turn, None).unwrap_or_else(|| turns.unrung(found, turn));
       beyond |= !ring_beside_late(reading, given);
     }
