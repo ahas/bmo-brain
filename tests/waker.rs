@@ -3527,7 +3527,7 @@ async fn a_near_turn_read_past_unrung_after_the_last_ring_takes_no_place_of_a_co
     "start": "2020-01-01T00:00" });
   let source = json!({ "rules": [sent, once("2090-01-30T09:00")["rules"][0]] });
   let source = world.promise("Look at the deployment", source).await;
-  let beside = json!({ "near": { "of": { "memory": source }, "offset": { "hours": -2 } }, "count": 2 });
+  let beside = json!({ "near": { "of": { "memory": source }, "offset": { "hours": -2 } }, "count": 3 });
   let near = json!({ "rules": [beside, { "at": ["2090-01-06T12:30"] }] });
   world.promise("Tell the team", near).await;
   world.read_back_to(moment(1, "09:00"), moment(6, "08:00")).await;
@@ -3543,6 +3543,11 @@ async fn a_near_turn_read_past_unrung_after_the_last_ring_takes_no_place_of_a_co
   world.told_at("second", moment(6, "14:00"), moment(6, "14:00")).await;
   world.told_by(&["16:00", "18:00", "20:00"].map(|clock| moment(6, clock))).await;
   assert_eq!(world.times("Tell the team"), 3);
+
+  // It takes none once the rule has rung after it either.
+  world.told_at("third", moment(6, "21:00"), moment(6, "21:00")).await;
+  world.told_by(&[moment(6, "23:00"), moment(7, "02:00")]).await;
+  assert_eq!(world.times("Tell the team"), 4);
 }
 
 #[tokio::test]
@@ -3586,4 +3591,24 @@ async fn a_signal_told_after_a_turn_shift_pulled_rang_is_not_lost_with_that_turn
   world.told_of("sent", "second", moment(6, "17:00"), moment(7, "10:00")).await;
   world.told_by(&[moment(7, "10:00"), moment(9, "10:00"), moment(12, "12:00")]).await;
   assert_eq!(world.times("Tell the team"), 2);
+}
+
+#[tokio::test]
+async fn a_turn_near_one_shift_pulls_behind_the_reading_rings_once_beside_it() {
+  let world = World::new().await;
+  let source = json!({ "rules": [hourly(None), once("2090-01-30T09:00")["rules"][0]] });
+  let source = world.promise("Look at the deployment", source).await;
+  let mut value = weekdays_near(source, 20);
+  value["shift"] = json!("before");
+  let middle = world.promise("Tell the team", value).await;
+  let last = json!({ "near": { "of": { "memory": middle }, "offset": { "minutes": 10 } } });
+  world.promise("Write it down", json!({ "rules": [last] })).await;
+  world.read_back_to(moment(1, "09:00"), moment(6, "16:55")).await;
+
+  let told = moment(7, "07:29");
+  world.told_at("first", told, told).await;
+  world
+    .told_by(&[told, told + HOUR, told + HOUR + MINUTE, moment(9, "12:00"), moment(12, "12:00")])
+    .await;
+  assert_eq!([world.times("Tell the team"), world.times("Write it down")], [1, 1]);
 }
