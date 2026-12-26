@@ -3612,3 +3612,27 @@ async fn a_turn_near_one_shift_pulls_behind_the_reading_rings_once_beside_it() {
     .await;
   assert_eq!([world.times("Tell the team"), world.times("Write it down")], [1, 1]);
 }
+
+#[tokio::test]
+async fn a_turn_is_not_pulled_beside_one_set_again_since_its_signal_was_told() {
+  let world = World::new().await;
+  let source = json!({ "rules": [hourly(None), once("2090-01-30T09:00")["rules"][0]] });
+  let source = world.promise("Look at the deployment", source).await;
+  let mut value = weekdays_near(source, 20);
+  value["shift"] = json!("before");
+  world.promise("Tell the team", value).await;
+  world.read_back_to(moment(1, "09:00"), moment(6, "16:55")).await;
+
+  let told = moment(7, "07:29");
+  world.told_at("first", told, told).await;
+  // The other's schedule is read again after that, as when it is edited.
+  sqlx::query("UPDATE schedules SET read_at = $1 WHERE brain_id = $2 AND lineage_id = (SELECT lineage_id FROM memories WHERE id = $3)")
+    .bind(told + 1)
+    .bind(world.brain)
+    .bind(source)
+    .execute(&world.served.store.pool)
+    .await
+    .unwrap();
+  world.told_by(&[told]).await;
+  assert_eq!(world.times("Tell the team"), 0);
+}
