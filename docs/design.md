@@ -1249,12 +1249,25 @@ a `pending` row does not ring, and an org brain takes none.
   rings at 23:30, and one of 19:50 told at 23:40, whose turn counted so is at 21:50, does not ring it. A turn an
   earlier version left silent so rings once when the promise is next read, while that signal is kept and its turn is
   still ahead of the last one read.
+- **A turn the reading was taken past before it could ring** still rings, once. A turn near another promise counted
+  from a signal's own moment can move the reading past the turn of another signal that was still ahead as that one was
+  told and has not been read since: that signal rings as it was told, on a day of `except` too. `shift: before` can
+  put a turn near another behind the reading before its signal is told: where this promise has not been read since the
+  telling, and the other was neither set again nor rung since, it rings at once, or with the other's ring where that
+  one was late. A turn within a minute of the reading has rung there, and one changed by hand keeps its change. A
+  promise near such a one counts from the moment it was pulled to, along a chain of them too, and to a signal this
+  promise has yet to hear it is a turn beside a late ring. Nothing else rings beside a moment the other promise did
+  not ring at, even where its edit leaves a turn there that it never rang.
 - **A `count`** takes turns in the order they count from. The promise's row keeps which rang, and those have spent it
   wherever they stand among the turns, a deadline too, so a signal told of afterwards does not ring past it. A turn
   `except` drops, or one read past unrung, takes a place too, save where a deadline that rang has it, so the rule may
   ring fewer times than its `count`, and a signal held back whose turn counts after those places may not ring. A rule
   near another promise gives a place to each ring of that one, in the order they rang, though `except` drops the turn
-  beside it; all the turns beside one late ring share its place, and turns of one moment share one. A turn counted from
+  beside it; all the turns beside one late ring share its place, and turns of one moment share one. No place is taken
+  where every turn beside a late ring was read past unrung since the rule last rang or before its rules were set, which
+  the row keeps, nor where the other promise itself so read past its turn. No turn rings once turns beside as many
+  other rings as the `count` have their places: a later ring never takes the place of an earlier one, so that one
+  ring counts once and the `count` holds. A turn counted from
   a signal's own moment rings where turns beside fewer rings than the `count` have rung, though the places are taken.
   Beside a ring of the other that was itself counted so, no place is taken, so in a chain of three the last may ring
   more often than its `count`. Once a pause of that other promise is lifted, its turns from before the pause may no
