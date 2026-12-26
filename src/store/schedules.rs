@@ -640,18 +640,7 @@ impl Context for Facts {
   fn never_rang(&self, of: &NearSource, edge: Edge, at: i64) -> bool {
     let source = self.sources.iter().find(|(named, _)| named == of);
     let read = source.and_then(|(_, source)| Some((source, source.schedule.as_ref()?)));
-    read.is_some_and(|(source, read)| {
-      // A counted rule that has read beyond a turn after it last rang gave that turn no ring.
-      let beyond = source.facts.marks.is_some_and(|marks| at < marks.cursor);
-      let mut near = read.rules.iter().enumerate().filter(|(_, given)| given.near.is_some()).peekable();
-      let unrung = near.peek().is_some()
-        && near.all(|(rule, given)| {
-          let last = source.facts.told.get(&rule).and_then(|told| told.last);
-          given.count.is_some() && last.is_none_or(|last| last < at)
-        });
-      let counted = beyond && unrung;
-      edge != Edge::Done && (counted || read_past(read, at, source.facts.as_ref()))
-    })
+    read.is_some_and(|(source, read)| edge != Edge::Done && read_past(read, at, source.facts.as_ref()))
   }
 
   fn turn_told(&self, of: &NearSource, edge: Edge, at: i64) -> Option<TurnTold> {

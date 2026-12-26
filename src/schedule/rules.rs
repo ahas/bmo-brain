@@ -765,8 +765,14 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
     // One `except` drops takes a place too, but none a turn counted from a signal's own moment, or one at the moment
     // of another.
     let placed = places > 0;
-    let never = reading.scan.context.never_rang(&near.of, near.edge, found);
-    if counted && shown && turns.within(turn) && !added && !again && !silent.contains(&found) && !never {
+    if counted
+      && shown
+      && turns.within(turn)
+      && !added
+      && !again
+      && !silent.contains(&found)
+      && !reading.scan.context.never_rang(&near.of, near.edge, found)
+    {
       places = places.saturating_sub(1);
     }
     let mut rings = |given: i64| {
@@ -785,11 +791,7 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
           beyond |= !ring_beside_late(reading, given);
         }
       }
-    } else if !never
-      && !turns.late.contains_key(&found)
-      && turns.rests(turn).is_some()
-      && (!counted || rings(turn))
-    {
+    } else if !turns.late.contains_key(&found) && turns.rests(turn).is_some() && (!counted || rings(turn)) {
       let given = turns.pulled(found, turn, None).unwrap_or_else(|| turns.unrung(found, turn));
       beyond |= !ring_beside_late(reading, given);
     }
