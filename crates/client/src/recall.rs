@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::wire::Labels;
-use crate::{Memory, Schedule, Standing, SubjectKey};
+use crate::{Memory, Rule, Schedule, Standing, SubjectKey};
 use crate::{NodeRef, NodeWant};
 
 /// A turn, as recall reads it.
@@ -220,7 +220,7 @@ pub struct SheetQuery {
 }
 
 /// What an injection came to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Injected {
   pub subjects_added: i64,
@@ -232,6 +232,21 @@ pub struct Injected {
   /// no `rule` or `situation`.
   #[serde(default)]
   pub memories_passed_over: i64,
+  /// Promises read in without some of the file's `near` rules.
+  #[serde(default)]
+  pub promises_cut: Vec<CutPromise>,
+}
+
+/// A promise some of whose rules in a brain file did not go in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CutPromise {
+  /// The memory of this brain that stands for the file's row.
+  pub memory_id: i64,
+  /// The rules that did not go in; a `near` memory's number is that of the brain the file was exported from.
+  pub rules: Vec<Rule>,
+  /// Whether the memory kept the schedule it had in place of the file's.
+  pub kept: bool,
 }
 
 /// The weight of each signal in the score of a row found by an ask that has a vector (docs/design.md,

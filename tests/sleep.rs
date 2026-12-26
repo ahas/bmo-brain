@@ -2350,10 +2350,15 @@ async fn a_rule_near_a_row_a_brain_file_does_not_bring_is_left_out_and_the_rest_
   assert_eq!(saying(client, empty, &near.text).await.remove(0).schedule, None);
 }
 
+/// The file as a shape-10 brain wrote it: no `left_out`.
+fn of_shape_ten(file: &[u8]) -> Vec<u8> {
+  edited(file, "ALTER TABLE memories DROP COLUMN left_out; UPDATE brain_file SET shape = 10;")
+}
+
 /// The file as a shape-9 brain wrote it: neither `reason` nor `pending_by`.
 fn of_shape_nine(file: &[u8]) -> Vec<u8> {
   edited(
-    file,
+    &of_shape_ten(file),
     "ALTER TABLE memories DROP COLUMN reason; ALTER TABLE memories DROP COLUMN pending_by; \
      UPDATE brain_file SET shape = 9;",
   )

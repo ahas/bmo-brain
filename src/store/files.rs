@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use bmo_brain_client::{Brain, Injected, Labels, MemoryStatus, NearSource, Relation, Schedule, SubjectKey};
+use bmo_brain_client::{
+  Brain, CutPromise, Injected, Labels, MemoryStatus, NearSource, Relation, Rule, Schedule, SubjectKey,
+};
 use rusqlite::{Connection, params};
 use sqlx::PgConnection;
 
@@ -16,7 +18,7 @@ use super::nodes::{
 };
 use super::orgs::{About, Marks, PERSON, person_rule};
 use super::rows::{NewRow, insert_row, keyed_row, link_subjects};
-use super::schedules::{leans_back, moves, name_anew, refresh_schedule};
+use super::schedules::{leans_back, moves, name_anew, near_as, refresh_schedule};
 use super::subjects::subject_found_or_made;
 use super::versions::{MEMORY_COLUMNS, MemoryRow};
 use super::{Fault, Held, Store, now, publish};
@@ -25,12 +27,16 @@ use super::{Fault, Held, Store, now, publish};
 /// holds a memory's conditions in words, read into ties to situation nodes, a file of shape 1 or 2 holds a storage strength, which is not
 /// read, a file of shape 1 to 3 holds no org memory's marks, a file of shape 4 no `shared` mark, a file of
 /// shape 1 to 5 no `fixed` flag, its rows read unfixed, a file of shape 1 to 6 no node, its rows read as
-/// no node and tied to none, a file of shape 1 to 7 no schedule, a row it supersedes keeping its own, and a file
-/// of shape 1 to 9 neither a row's reason nor who held it back.
-pub const SHAPE: i64 = 10;
+/// no node and tied to none, a file of shape 1 to 7 no schedule, a row it supersedes keeping its own, a file
+/// of shape 1 to 9 neither a row's reason nor who held it back, and a file of shape 1 to 10 no mark on the rules
+/// of a schedule near a memory it does not carry, which it leaves out.
+pub const SHAPE: i64 = 11;
 
 /// The shapes holding a memory's conditions in words.
 const CONDITION_SHAPES: std::ops::RangeInclusive<i64> = 2..=8;
+
+/// The first shape holding every rule of a schedule, those near a memory it does not carry marked.
+const LEFT_OUT_SHAPE: i64 = 11;
 
 /// The first shape holding a row's reason and who held it back.
 const HOLD_SHAPE: i64 = 10;
@@ -63,7 +69,7 @@ CREATE TABLE memories (id INTEGER PRIMARY KEY, key TEXT, type TEXT NOT NULL, tex
   last_hit_at INTEGER, last_confirmed_at INTEGER, actor_name TEXT NOT NULL, \
   labels TEXT NOT NULL, created_at INTEGER NOT NULL, \
   locked INTEGER NOT NULL, internal_only INTEGER NOT NULL, shared INTEGER NOT NULL, fixed INTEGER NOT NULL, \
-  node INTEGER NOT NULL, schedule TEXT, reason TEXT, pending_by TEXT);
+  node INTEGER NOT NULL, schedule TEXT, reason TEXT, pending_by TEXT, left_out TEXT);
 CREATE TABLE memory_links (memory_id INTEGER NOT NULL, node_id INTEGER NOT NULL, relation TEXT NOT NULL, moved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (memory_id, node_id, relation));
 CREATE TABLE node_phrasings (node_id INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (node_id, text));
 CREATE TABLE memory_subjects (memory_id INTEGER NOT NULL, subject_id INTEGER NOT NULL, PRIMARY KEY (memory_id, subject_id));
@@ -118,6 +124,8 @@ struct FileMemory {
   /// The ways it is said, where it is a node.
   phrasings: Vec<String>,
   schedule: Option<Schedule>,
+  /// The places among the schedule's rules of those near a memory the file does not carry.
+  left_out: Vec<usize>,
 }
 
 /// What an export writes: the brain's name, its subjects, layers, memories and their links.
@@ -129,6 +137,8 @@ struct Exported {
   links: Vec<(i64, i64)>,
   node_links: Vec<(i64, i64, String, bool)>,
   phrasings: Vec<(i64, String)>,
+  /// By a memory's id, the places of its rules near a memory no import brings.
+  left_out: BTreeMap<i64, Vec<usize>>,
 }
 
 /// The rows written as a SQLite database at the path, answered as its bytes.
@@ -141,6 +151,7 @@ fn write_file(path: &Path, held: &Exported) -> Held<Vec<u8>> {
     links,
     node_links,
     phrasings,
+    left_out,
   } = held;
   let file = Connection::open(path).map_err(failed)?;
   file.execute_batch(FILE_TABLES).map_err(failed)?;
@@ -170,13 +181,14 @@ fn write_file(path: &Path, held: &Exported) -> Held<Vec<u8>> {
     let labels = serde_json::to_string(&row.labels.0).map_err(failed)?;
     let schedule = row.schedule.as_ref().map(|schedule| serde_json::to_string(&schedule.0));
     let schedule = schedule.transpose().map_err(failed)?;
+    let left_out = left_out.get(&row.id).map(serde_json::to_string).transpose().map_err(failed)?;
     file
       .execute(
         "INSERT INTO memories (id, key, type, text, layer_id, position, status, lineage_id, superseded_by, \
          valid_from, valid_to, importance, hits, last_hit_at, last_confirmed_at, actor_name, labels, \
-         created_at, locked, internal_only, shared, fixed, node, schedule, reason, pending_by) \
+         created_at, locked, internal_only, shared, fixed, node, schedule, reason, pending_by, left_out) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-         ?21, ?22, ?23, ?24, ?25, ?26)",
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
         params![
           row.id,
           row.key,
@@ -203,7 +215,8 @@ fn write_file(path: &Path, held: &Exported) -> Held<Vec<u8>> {
           row.node,
           schedule,
           row.reason,
-          row.pending_by
+          row.pending_by,
+          left_out
         ],
       )
       .map_err(failed)?;
@@ -286,6 +299,7 @@ fn read_file(path: &Path) -> Held<FileRead> {
   let node = if shape >= NODE_SHAPE { "node" } else { "0" };
   let schedule = if shape >= SCHEDULE_SHAPE { "schedule" } else { "NULL" };
   let hold = if shape >= HOLD_SHAPE { "reason, pending_by" } else { "NULL, NULL" };
+  let left_out = if shape >= LEFT_OUT_SHAPE { "left_out" } else { "NULL" };
   let mut ties: BTreeMap<i64, Vec<(i64, String, bool)>> = BTreeMap::new();
   let mut phrasings: BTreeMap<i64, Vec<String>> = BTreeMap::new();
   if shape >= NODE_SHAPE {
@@ -313,7 +327,7 @@ fn read_file(path: &Path) -> Held<FileRead> {
   let memories = file
     .prepare(&format!(
       "SELECT id, key, type, text, layer_id, position, status, valid_from, importance, actor_name, labels, \
-       {conditions}, {marks}, {fixed}, {node}, {schedule}, {hold} FROM memories WHERE status IN ('active', 'pending') ORDER BY id"
+       {conditions}, {marks}, {fixed}, {node}, {schedule}, {hold}, {left_out} FROM memories WHERE status IN ('active', 'pending') ORDER BY id"
     ))
     .and_then(|mut s| {
       s.query_map([], |r| {
@@ -349,6 +363,14 @@ fn read_file(path: &Path) -> Held<FileRead> {
             .map_err(|why| {
               rusqlite::Error::FromSqlConversionFailure(18, rusqlite::types::Type::Text, Box::new(why))
             })?,
+          left_out: r
+            .get::<_, Option<String>>(21)?
+            .map(|places| serde_json::from_str(&places))
+            .transpose()
+            .map_err(|why| {
+              rusqlite::Error::FromSqlConversionFailure(21, rusqlite::types::Type::Text, Box::new(why))
+            })?
+            .unwrap_or_default(),
           reason: r.get(19)?,
           pending_by: r.get(20)?,
           links: vec![],
@@ -532,6 +554,8 @@ struct StandsFor {
   /// Whether a live promise near the memory may follow another row here: the memory was passed over and no live
   /// row of its key says the same, its row waits for approval, or a rule of its own is near such a one.
   elsewhere: bool,
+  /// Whether the row kept its own schedule in place of the file's; none for a memory passed over.
+  kept: Option<bool>,
 }
 
 /// One live memory of the file applied: it supersedes the live row of its key where it differs from it, and is
@@ -621,6 +645,7 @@ async fn inject_memory(
     return Ok(StandsFor {
       row,
       elsewhere: !says_same,
+      kept: None,
     });
   }
   let worded = condition_ties(store, conn, brain, &memory, &ties, at).await?;
@@ -631,7 +656,7 @@ async fn inject_memory(
     None => status == MemoryStatus::Pending,
   };
   let stands_elsewhere = waits || !elsewhere.is_empty();
-  let row = match &holder {
+  let (row, kept) = match &holder {
     Some(old) => {
       let moved = match &old.schedule {
         Some(own) => moves(conn, brain.id, &own.0, memory.schedule.as_ref(), elsewhere).await?,
@@ -661,6 +686,7 @@ async fn inject_memory(
         return Ok(StandsFor {
           row: Some(old.id),
           elsewhere: stands_elsewhere,
+          kept: Some(!scheduled),
         });
       }
       let schedule = if scheduled {
@@ -721,7 +747,7 @@ async fn inject_memory(
       link(&mut *conn, new_id, &worded).await?;
       refresh_schedule(conn, brain.id, old.lineage_id, at).await?;
       injected.memories_superseded += 1;
-      new_id
+      (new_id, !scheduled)
     }
     None => {
       let schedule = match &memory.schedule {
@@ -759,12 +785,13 @@ async fn inject_memory(
         refresh_schedule(conn, brain.id, id, at).await?;
       }
       injected.memories_added += 1;
-      id
+      (id, false)
     }
   };
   Ok(StandsFor {
     row: Some(row),
     elsewhere: stands_elsewhere,
+    kept: Some(kept),
   })
 }
 
@@ -827,13 +854,79 @@ async fn condition_ties(
   Ok(worded)
 }
 
-/// The memories a `near` rule of the file's row names, by the file's ids.
+/// The memories of the file a `near` rule of its row names, by the file's ids.
 fn leans(memory: &FileMemory) -> impl Iterator<Item = i64> {
-  let rules = memory.schedule.iter().flat_map(|schedule| &schedule.rules);
-  rules.filter_map(|rule| match rule.near.as_ref()?.of {
+  let rules = memory.schedule.iter().flat_map(|schedule| &schedule.rules).enumerate();
+  let carried = rules.filter(|(place, _)| !memory.left_out.contains(place));
+  carried.filter_map(|(_, rule)| match rule.near.as_ref()?.of {
     NearSource::Memory(id) => Some(id),
     NearSource::Anchor { .. } => None,
   })
+}
+
+fn near_memory(rule: &mut Rule) -> Option<&mut i64> {
+  match &mut rule.near.as_mut()?.of {
+    NearSource::Memory(id) => Some(id),
+    NearSource::Anchor { .. } => None,
+  }
+}
+
+/// What the rules of a file's row came to in the brain.
+struct Placed {
+  /// The rows its rules are near that stand elsewhere, none for one the brain has no row for.
+  elsewhere: Vec<Option<i64>>,
+  /// The rules that did not go in, as the file says them.
+  cut: Vec<Rule>,
+}
+
+/// The rules of the file's row renamed to the brain's rows, those without one taken off. A rule the file marks
+/// as near a memory it does not carry stays where the live row of the key has the same rule.
+async fn place_rules(
+  conn: &mut PgConnection,
+  brain_id: i64,
+  memory: &mut FileMemory,
+  written: &BTreeMap<i64, StandsFor>,
+) -> Held<Placed> {
+  let mut placed = Placed {
+    elsewhere: vec![],
+    cut: vec![],
+  };
+  let Some(schedule) = &mut memory.schedule else { return Ok(placed) };
+  let own = match &memory.key {
+    Some(key) if !memory.left_out.is_empty() => {
+      keyed_row(conn, brain_id, key, true).await?.and_then(|row| row.schedule)
+    }
+    _ => None,
+  };
+  for (place, mut rule) in std::mem::take(&mut schedule.rules).into_iter().enumerate() {
+    if memory.left_out.contains(&place) {
+      let mine = match &own {
+        Some(own) => near_as(conn, brain_id, &own.0, &rule).await?,
+        None => None,
+      };
+      let Some((id, mine)) = near_memory(&mut rule).zip(mine) else {
+        placed.elsewhere.push(None);
+        placed.cut.push(rule);
+        continue;
+      };
+      *id = mine;
+    } else if let Some(id) = near_memory(&mut rule) {
+      let stands = &written[&*id];
+      if stands.elsewhere || stands.row.is_none() {
+        placed.elsewhere.push(stands.row);
+      }
+      let Some(row) = stands.row else {
+        placed.cut.push(rule);
+        continue;
+      };
+      *id = row;
+    }
+    schedule.rules.push(rule);
+  }
+  memory
+    .schedule
+    .take_if(|schedule| schedule.rules.is_empty() && schedule.also.is_empty());
+  Ok(placed)
 }
 
 /// The file's memories applied, each after those its promise stands near, whose numbers in the brain it then
@@ -862,24 +955,18 @@ async fn inject_memories(
     }
 
     for mut memory in ready {
-      let mut elsewhere = vec![];
-      if let Some(schedule) = &mut memory.schedule {
-        schedule.rules.retain_mut(|rule| match rule.near.as_mut().map(|near| &mut near.of) {
-          Some(NearSource::Memory(id)) => {
-            let stands = &written[id];
-            if stands.elsewhere || stands.row.is_none() {
-              elsewhere.push(stands.row);
-            }
-            stands.row.map(|row| *id = row).is_some()
-          }
-          _ => true,
-        });
-      }
-      memory
-        .schedule
-        .take_if(|schedule| schedule.rules.is_empty() && schedule.also.is_empty());
+      let Placed { elsewhere, cut } = place_rules(conn, brain.id, &mut memory, &written).await?;
       let file_id = memory.id;
       let stands = inject_memory(store, conn, brain, memory, &elsewhere, maps, held, at, injected).await?;
+      if let (Some(memory_id), Some(kept)) = (stands.row, stands.kept)
+        && !cut.is_empty()
+      {
+        injected.promises_cut.push(CutPromise {
+          memory_id,
+          rules: cut,
+          kept,
+        });
+      }
       written.insert(file_id, stands);
     }
     waiting = later;
@@ -998,18 +1085,25 @@ impl Store {
       .iter()
       .filter(|row| MemoryStatus::named(&row.status).is_some_and(MemoryStatus::is_live));
     let held: BTreeSet<i64> = live.map(|row| row.id).collect();
+    let mut left_out = BTreeMap::new();
     for row in &mut memories {
       if let Some(schedule) = &mut row.schedule {
         name_anew(&mut conn, brain_id, &mut schedule.0).await?;
-        // A turn near a memory no import brings, a closed one or another layer's, cannot be carried.
-        schedule.0.rules.retain(|rule| match rule.near.as_ref().map(|near| &near.of) {
-          Some(NearSource::Memory(id)) => held.contains(id),
-          _ => true,
-        });
+        // A turn near a memory no import brings, a closed one or another layer's, is marked for the reader.
+        let places: Vec<usize> = schedule
+          .0
+          .rules
+          .iter()
+          .enumerate()
+          .filter(|(_, rule)| {
+            matches!(rule.near.as_ref().map(|near| &near.of), Some(NearSource::Memory(id)) if !held.contains(id))
+          })
+          .map(|(place, _)| place)
+          .collect();
+        if !places.is_empty() {
+          left_out.insert(row.id, places);
+        }
       }
-      row
-        .schedule
-        .take_if(|schedule| schedule.0.rules.is_empty() && schedule.0.also.is_empty());
     }
     Ok(Exported {
       name: brain.name,
@@ -1019,6 +1113,7 @@ impl Store {
       links,
       node_links,
       phrasings,
+      left_out,
     })
   }
 
@@ -1072,6 +1167,7 @@ impl Store {
       memories_added: 0,
       memories_superseded: 0,
       memories_passed_over: 0,
+      promises_cut: vec![],
     };
     let (subject_map, people) = inject_subjects(&mut tx, brain_id, subjects, at, &mut injected).await?;
     let (nodes, memories): (Vec<FileMemory>, Vec<FileMemory>) =

@@ -14,6 +14,7 @@ export type Brain = Schemas["Brain"];
 export type BrainKind = Schemas["BrainKind"];
 export type BrainPage = Schemas["BrainPage"];
 export type Confirmations = Schemas["Confirmations"];
+export type CutPromise = Schemas["CutPromise"];
 export type Fold = Schemas["Fold"];
 export type Folded = Schemas["Folded"];
 export type Hits = Schemas["Hits"];

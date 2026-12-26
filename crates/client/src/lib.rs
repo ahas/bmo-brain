@@ -35,10 +35,10 @@ pub use nodes::{
 };
 pub use recall::{
   AddressLine, AddressedPerson, ConflictCandidate, ConflictsQuery, ConflictsSettled, Consolidated,
-  ConsolidationQuery, ConsolidationState, DuplicateCandidate, DuplicatesQuery, Explained, Fold, Folded,
-  Injected, Learned, Learning, MissesQuery, Moment, Only, Order, OrderVerdict, PairsApart, PeopleQuery,
-  PersonaQuery, Probed, Recall, RecallAsk, RecallChoice, RecallPart, Rules, ScoreWeights, SearchCount,
-  SearchMiss, SharedRecallAsk, SharedSimilarAsk, SheetQuery, SimilarAsk, Source, Trail,
+  ConsolidationQuery, ConsolidationState, CutPromise, DuplicateCandidate, DuplicatesQuery, Explained, Fold,
+  Folded, Injected, Learned, Learning, MissesQuery, Moment, Only, Order, OrderVerdict, PairsApart,
+  PeopleQuery, PersonaQuery, Probed, Recall, RecallAsk, RecallChoice, RecallPart, Rules, ScoreWeights,
+  SearchCount, SearchMiss, SharedRecallAsk, SharedSimilarAsk, SheetQuery, SimilarAsk, Source, Trail,
   UnconsolidatedEpisode, UnconsolidatedQuery, Wording,
 };
 /// The HTTP client a `BrainClient` calls through, for a caller that sets its own timeout or proxy.

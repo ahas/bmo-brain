@@ -1349,6 +1349,18 @@ export interface components {
          * @enum {string}
          */
         CountFrom: "calendar" | "done";
+        /** @description A promise some of whose rules in a brain file did not go in. */
+        CutPromise: {
+            /** @description Whether the memory kept the schedule it had in place of the file's. */
+            kept: boolean;
+            /**
+             * Format: int64
+             * @description The memory of this brain that stands for the file's row.
+             */
+            memoryId: number;
+            /** @description The rules that did not go in; a `near` memory's number is that of the brain the file was exported from. */
+            rules: components["schemas"]["Rule"][];
+        };
         DateRange: {
             /** Format: date */
             from: string;
@@ -1675,6 +1687,11 @@ export interface components {
             memoriesPassedOver: number;
             /** Format: int64 */
             memoriesSuperseded: number;
+            /**
+             * @description Promises read in without some of the file's `near` rules.
+             * @default []
+             */
+            promisesCut: components["schemas"]["CutPromise"][];
             /** Format: int64 */
             subjectsAdded: number;
         };

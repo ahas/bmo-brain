@@ -888,6 +888,31 @@ pub(super) async fn moves(
   Ok(false)
 }
 
+/// The number by which a rule of `own` names the memory `cut`, a brain file's rule, stands near, where the two
+/// are otherwise the same and the two numbers are of one lineage.
+pub(super) async fn near_as(
+  conn: &mut PgConnection,
+  brain_id: i64,
+  own: &Schedule,
+  cut: &Rule,
+) -> Held<Option<i64>> {
+  let Some(NearSource::Memory(given)) = cut.near.as_ref().map(|near| &near.of) else {
+    return Ok(None);
+  };
+  let Some(lineage) = lineage_of(conn, brain_id, *given).await? else { return Ok(None) };
+  for rule in &own.rules {
+    let mut renamed = rule.clone();
+    let Some(near) = &mut renamed.near else { continue };
+    let NearSource::Memory(mine) = near.of else { continue };
+    near.of = NearSource::Memory(*given);
+    if renamed == *cut && lineage_of(conn, brain_id, mine).await? == Some(lineage) {
+      return Ok(Some(mine));
+    }
+  }
+
+  Ok(None)
+}
+
 /// The anchors a schedule's `near` rules name, by unit and key.
 pub(super) fn anchors(schedule: &Schedule) -> impl Iterator<Item = (&str, &str)> {
   schedule.rules.iter().filter_map(|rule| match &rule.near.as_ref()?.of {

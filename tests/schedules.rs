@@ -4,9 +4,9 @@
 use crate::support;
 
 use bmo_brain_client::{
-  BrainKind, Cursor, ExportQuery, Learning, MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion, NewBrain,
-  NewMemory, Restoration, RunStanding, Schedule, ScheduleAction, ScheduleChange, SchedulePreview,
-  TabledDay, TabledHolidays,
+  BrainKind, Cursor, ExportQuery, Learning, Memory, MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion,
+  NewBrain, NewLayer, NewMemory, Restoration, RunStanding, Schedule, ScheduleAction, ScheduleChange,
+  SchedulePreview, TabledDay, TabledHolidays,
 };
 use serde_json::{Value, json};
 use support::{Served, brain_for, brain_of, refused};
@@ -221,14 +221,16 @@ async fn a_brain_file_whose_promise_leans_on_a_closed_memory_still_goes_in() {
   let served = Served::new().await;
   let brain = brain_of(&served.client).await;
   let class = served.client.memory_add(brain, &promise("The class", daily())).await.unwrap();
-  let near =
-    schedule(json!({ "zone": "Asia/Seoul", "rules": [{ "near": { "of": { "memory": class.id } } }] }));
-  served.client.memory_add(brain, &promise("Leave for class", near)).await.unwrap();
+  let leave = served
+    .client
+    .memory_add(brain, &promise("Leave for class", near(class.id)))
+    .await
+    .unwrap();
   served.client.memory_move(brain, class.id, &moved(MemoryStatus::Done)).await.unwrap();
 
   let file = served.client.export(brain, &ExportQuery::default()).await.unwrap();
   let copy = brain_for(&served.client, "agent-b").await;
-  served.client.inject(copy, file).await.unwrap();
+  let injected = served.client.inject(copy, file).await.unwrap();
   let memories = served.client.memories(copy, &Default::default()).await.unwrap();
   let reminder = memories
     .items
@@ -236,6 +238,143 @@ async fn a_brain_file_whose_promise_leans_on_a_closed_memory_still_goes_in() {
     .find(|memory| memory.text == "Leave for class")
     .expect("the words");
   assert_eq!(reminder.schedule, None);
+  let [cut] = &injected.promises_cut[..] else { panic!("one promise cut: {injected:?}") };
+  assert_eq!((cut.memory_id, cut.kept), (reminder.id, false));
+  assert_eq!(cut.rules, leave.schedule.expect("a schedule").rules);
+}
+
+fn near(id: i64) -> Schedule {
+  schedule(json!({ "zone": "Asia/Seoul", "rules": [{ "near": { "of": { "memory": id } } }] }))
+}
+
+fn keyed(key: &str, text: &str, schedule: Schedule) -> NewMemory {
+  NewMemory {
+    key: Some(key.to_owned()),
+    ..promise(text, schedule)
+  }
+}
+
+/// The live memory of the brain holding the key.
+async fn held(served: &Served, brain: i64, key: &str) -> Memory {
+  let memories = served.client.memories(brain, &Default::default()).await.unwrap();
+  let live = memories.items.into_iter().filter(|memory| memory.status.is_live());
+
+  live.into_iter().find(|memory| memory.key.as_deref() == Some(key)).expect("the key")
+}
+
+async fn reworded(served: &Served, brain: i64, id: i64) {
+  served.client.memory_version(brain, id, &version(None)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_file_put_back_keeps_the_time_it_could_not_carry() {
+  let served = Served::new().await;
+  let brain = brain_of(&served.client).await;
+  let class = served.client.memory_add(brain, &promise("The class", daily())).await.unwrap();
+  let closed = served
+    .client
+    .memory_add(brain, &keyed("closed", "Leave for class", near(class.id)))
+    .await
+    .unwrap();
+  served.client.memory_move(brain, class.id, &moved(MemoryStatus::Done)).await.unwrap();
+
+  let layer = NewLayer {
+    name: "carried".to_owned(),
+    description: String::new(),
+    position: None,
+  };
+  let layer = served.client.layer_add(brain, &layer).await.unwrap().id;
+  let lesson = served.client.memory_add(brain, &promise("The lesson", daily())).await.unwrap();
+  let apart = NewMemory {
+    layer_id: Some(layer),
+    ..keyed("apart", "Leave for the lesson", near(lesson.id))
+  };
+  let apart = served.client.memory_add(brain, &apart).await.unwrap();
+  let rings = state(&served, apart.lineage_id).await.0.expect("a next turn");
+
+  let layers = ExportQuery {
+    layers: Some("carried".to_owned()),
+  };
+  let part = served.client.export(brain, &layers).await.unwrap();
+  reworded(&served, brain, apart.id).await;
+  let injected = served.client.inject(brain, part).await.unwrap();
+  assert_eq!(injected.promises_cut, vec![]);
+  assert_eq!(held(&served, brain, "apart").await.schedule, apart.schedule);
+  assert_eq!(state(&served, apart.lineage_id).await.0, Some(rings));
+
+  let all = served.client.export(brain, &ExportQuery::default()).await.unwrap();
+  // Put back as it was left, and again over a row whose words changed since.
+  for reword in [false, true] {
+    if reword {
+      reworded(&served, brain, held(&served, brain, "closed").await.id).await;
+    }
+
+    let injected = served.client.inject(brain, all.clone()).await.unwrap();
+    assert_eq!(injected.promises_cut, vec![], "reworded: {reword}");
+    assert_eq!(held(&served, brain, "closed").await.schedule, closed.schedule);
+  }
+}
+
+#[tokio::test]
+async fn a_time_cleared_on_purpose_is_cleared_by_the_file() {
+  let served = Served::new().await;
+  let brain = brain_of(&served.client).await;
+  let class = served.client.memory_add(brain, &promise("The class", daily())).await.unwrap();
+  let reminder = served
+    .client
+    .memory_add(brain, &keyed("reminder", "Leave for class", near(class.id)))
+    .await
+    .unwrap();
+  served.client.memory_move(brain, class.id, &moved(MemoryStatus::Done)).await.unwrap();
+  let near_alone = served.client.export(brain, &ExportQuery::default()).await.unwrap();
+
+  let mut both = reminder.schedule.clone().expect("a schedule");
+  both.rules.extend(daily().rules);
+  let both = served
+    .client
+    .memory_version(brain, reminder.id, &version(Some(Some(both))))
+    .await
+    .unwrap();
+  served.client.inject(brain, near_alone).await.unwrap();
+  let left = held(&served, brain, "reminder").await;
+  assert_ne!(left.id, both.id);
+  assert_eq!(left.schedule, reminder.schedule);
+
+  served.client.memory_version(brain, left.id, &version(Some(None))).await.unwrap();
+  let cleared = served.client.export(brain, &ExportQuery::default()).await.unwrap();
+  let again = held(&served, brain, "reminder").await;
+  served
+    .client
+    .memory_version(brain, again.id, &version(Some(Some(daily()))))
+    .await
+    .unwrap();
+  served.client.inject(brain, cleared).await.unwrap();
+  assert_eq!(held(&served, brain, "reminder").await.schedule, None);
+}
+
+#[tokio::test]
+async fn a_promise_near_one_whose_time_stayed_behind_keeps_its_own() {
+  let served = Served::new().await;
+  let brain = brain_of(&served.client).await;
+  let class = served.client.memory_add(brain, &promise("The class", daily())).await.unwrap();
+  let leave = served
+    .client
+    .memory_add(brain, &promise("Leave for class", near(class.id)))
+    .await
+    .unwrap();
+  let pack = served
+    .client
+    .memory_add(brain, &keyed("pack", "Pack the bag", near(leave.id)))
+    .await
+    .unwrap();
+  served.client.memory_move(brain, class.id, &moved(MemoryStatus::Done)).await.unwrap();
+
+  let file = served.client.export(brain, &ExportQuery::default()).await.unwrap();
+  let injected = served.client.inject(brain, file).await.unwrap();
+  assert_eq!(held(&served, brain, "pack").await.schedule, pack.schedule);
+  // The keyless promise goes in as a copy without the time, which the answer names.
+  let [cut] = &injected.promises_cut[..] else { panic!("one promise cut: {injected:?}") };
+  assert!(cut.memory_id != leave.id && !cut.kept, "{cut:?}");
 }
 
 #[tokio::test]

@@ -837,8 +837,8 @@ judged on the brain's own record.
   not locked and not shared, as a write that names none is, and a file older than the `shared` mark reads its
   rows unshared.
 - **Export** writes a brain file from a brain: the whole brain, or the layers named, with the subjects and
-  the live rows those layers hold, and the nodes they are tied to. A row's schedule goes with it; a rule near a
-  memory the file does not carry is left out.
+  the live rows those layers hold, and the nodes they are tied to. A row's schedule goes with it whole; a rule near
+  a memory the file does not carry, a closed one, another layer's or one a holder left, is marked in the file.
 - **Injection** reads a brain file into a brain it names. It overwrites nothing: a row whose `key` matches a
   live row supersedes it as a new version, a subject found by its type and key is reused, a layer found by
   its name is reused, a node found by its words is reused, and the rest are added. The brain does not ask where the file came from.
@@ -866,6 +866,10 @@ judged on the brain's own record.
   counts and one it words out of them does not. It never stands near a row that says something else, whatever its key
   and whatever that row said in an earlier version.
   Where no row says the same, that rule is left out, and the schedule with it where nothing else is left of it.
+- **A marked rule stays where the live row of its key has the same rule:** the two are alike but for the number of
+  the memory they are near, and both numbers are of one lineage. The row's own number is kept. Any other marked rule
+  is left out as one with no row to stand near. So a time cleared on purpose is not in the file and stays cleared,
+  while a file of the brain put back keeps the times it could not carry.
 - **A live promise a row of the file is written over keeps its own schedule** where the file's would move it off what it
   stands near here: where a rule of the file's is left out, or comes to stand near a row the promise is not near yet
   that stands elsewhere. A row stands elsewhere where it waits for approval, where it says the same as a row passed
@@ -876,10 +880,16 @@ judged on the brain's own record.
   is not moved near one held back, however often the file is read. The schedule is kept whole: no change of it in the
   file is taken, in another rule either, and where nothing else of the row differs the answer counts it nowhere. None
   of these refuses the file. A circle of promises the file itself holds does.
+- **The answer names each promise some rules did not go in for:** the memory that stands for the file's row, those
+  rules, their `near` memories by the numbers of the exporting brain, and whether the memory kept the schedule it
+  had. A row passed over is not named. A memory without a key goes in as a copy, so the original rings on and the
+  answer names what the copy lacks.
 - **Else the file's schedule is taken** and the answer counts the row: by a promise that has none here, with the rules
   that are left, and by one near the held back order already. An order the file holds back without a key goes in as
   another copy at each reading, so a promise near an earlier copy keeps its schedule.
 - **A row of a file older than the schedules** leaves the schedule of the live row it supersedes as it was.
+- **A file of shape 1 to 10, which marks no rule,** left such rules out altogether, so it cannot be told from one whose times were
+  cleared, and its schedule is taken as it stands.
 - **A brain file never carries what a holder left.** Export writes a brain's own rows and leaves the held
   ones out, and a file is read as holding none: a row written over a live held row's key would supersede it,
   and the injection is refused whole instead (「What a holder leaves」). What a holder stands for comes back

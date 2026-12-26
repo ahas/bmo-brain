@@ -692,6 +692,33 @@
         ],
         "type": "string"
       },
+      "CutPromise": {
+        "description": "A promise some of whose rules in a brain file did not go in.",
+        "properties": {
+          "kept": {
+            "description": "Whether the memory kept the schedule it had in place of the file's.",
+            "type": "boolean"
+          },
+          "memoryId": {
+            "description": "The memory of this brain that stands for the file's row.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rules": {
+            "description": "The rules that did not go in; a `near` memory's number is that of the brain the file was exported from.",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "memoryId",
+          "rules",
+          "kept"
+        ],
+        "type": "object"
+      },
       "DateRange": {
         "additionalProperties": false,
         "properties": {
@@ -1501,6 +1528,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "promisesCut": {
+            "default": [],
+            "description": "Promises read in without some of the file's `near` rules.",
+            "items": {
+              "$ref": "#/components/schemas/CutPromise"
+            },
+            "type": "array"
+          },
           "subjectsAdded": {
             "format": "int64",
             "type": "integer"
@@ -1511,7 +1546,8 @@
           "layersAdded",
           "memoriesAdded",
           "memoriesSuperseded",
-          "memoriesPassedOver"
+          "memoriesPassedOver",
+          "promisesCut"
         ],
         "type": "object"
       },
