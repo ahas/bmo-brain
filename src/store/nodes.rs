@@ -163,7 +163,8 @@ pub(crate) async fn standing_node(
 }
 
 /// A brain held against every other writer that takes it until the transaction ends, so two writers make one node.
-/// A write that changes a standing row or a schedule takes it too, before it locks a row or publishes an event.
+/// Every learning takes it, and a write that changes a standing row or a schedule, before it locks a row or
+/// publishes an event.
 pub(crate) async fn hold_brain(conn: &mut PgConnection, brain_id: i64) -> Held<()> {
   sqlx::query("SELECT id FROM brains WHERE id = $1 FOR NO KEY UPDATE")
     .bind(brain_id)

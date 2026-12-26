@@ -16,6 +16,7 @@ use super::filter::HELD_AT;
 use super::misses::Asked;
 use super::nodes::{Embedded, Link, MATTER, Resolved, SITUATION, categories, hold_brain, standing_node};
 use super::orgs::{PROPOSAL, heads_only, judged_by_keys, proposes};
+use super::rows::hold_rows;
 use super::shared;
 use super::sheets::written_type;
 use super::subjects::subject_id;
@@ -259,12 +260,8 @@ impl Store {
     let embedded = self.embed_words(words.into_iter().collect()).await;
     let mut tx = self.begin().await?;
     let brain = brain_of(&mut tx, brain_id).await?;
-    // Held before anything is locked or published, the order every writer of a node, a standing row or a schedule
-    // takes its locks in.
-    let makes_nodes = wanted.iter().any(|(.., wants)| !wants.is_empty());
-    if makes_nodes || body.strengthens.is_some() || !body.replaces.is_empty() || body.schedule.is_some() {
-      hold_brain(&mut tx, brain_id).await?;
-    }
+    // Held by every learning before anything is locked or published, so it meets no merge halfway.
+    hold_brain(&mut tx, brain_id).await?;
     let standing = judged_by_keys(&mut tx, brain_id, body.standing, &body.subjects, body.shared).await?;
     let proposal = proposes(&brain, standing);
     if body.strengthens.is_some() {
@@ -282,6 +279,13 @@ impl Store {
     let mut confirms = body.confirms.clone();
     confirms.sort_unstable();
     confirms.dedup();
+    let closing: Vec<i64> = match body.strengthens {
+      Some(id) => vec![id],
+      None if !heard => body.replaces.clone(),
+      None => vec![],
+    };
+    // Every row this changes, taken at once in the order a recall takes its rows.
+    hold_rows(&mut tx, brain_id, &[confirms.as_slice(), &closing].concat()).await?;
     if !confirms.is_empty() {
       learned.confirmed_count = self.confirm_in(&mut tx, brain_id, &confirms, at).await?;
     }
@@ -343,11 +347,6 @@ impl Store {
     // A learning that began earlier than every live row it would close closes none: it is written behind the
     // one of them that began first (docs/design.md, 「Versions」).
     let began = body.valid_from.unwrap_or(at);
-    let closing: Vec<i64> = match body.strengthens {
-      Some(id) => vec![id],
-      None if !heard => body.replaces.clone(),
-      None => vec![],
-    };
     let mut behind: Option<i64> = None;
     if !closing.is_empty() {
       let spans: Vec<(i64, i64)> = sqlx::query_as(

@@ -631,8 +631,12 @@ impl Store {
       return Ok(());
     }
     hold_brain(&mut tx, same.brain).await?;
+    let mut memories: Vec<&(i64, String)> = same.memories.iter().collect();
+    memories.sort_unstable();
+    let ids: Vec<i64> = memories.iter().map(|(id, _)| *id).collect();
+    self.hold_asks(&mut tx, same.brain, &ids).await?;
     let mut rows = Vec::new();
-    for (id, was) in &same.memories {
+    for (id, was) in memories {
       let row = self.row_of(&mut tx, same.brain, *id, true).await?;
       if row.status != "active" || row.key.is_some() || row_fingerprint(&row) != *was {
         came.changed += 1;

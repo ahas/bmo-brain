@@ -110,6 +110,16 @@ pub(crate) async fn keyed_row(
   )
 }
 
+/// These rows of a brain locked for the transaction in the order of their ids; an id of none passes.
+pub(crate) async fn hold_rows(conn: &mut PgConnection, brain_id: i64, ids: &[i64]) -> Held<()> {
+  sqlx::query("SELECT id FROM memories WHERE brain_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE")
+    .bind(brain_id)
+    .bind(ids)
+    .execute(&mut *conn)
+    .await?;
+  Ok(())
+}
+
 /// The subjects any of these rows is about, by their numbers.
 pub(crate) async fn subject_ids_of(conn: &mut PgConnection, memory_ids: &[i64]) -> Held<Vec<i64>> {
   Ok(
