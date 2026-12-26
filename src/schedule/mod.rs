@@ -12,6 +12,7 @@ mod times;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bmo_brain_client::{Edge, NearSource, Rule, Schedule, Shift, Signal};
 use chrono::NaiveDate;
@@ -203,8 +204,25 @@ pub struct NearTurn {
   pub rung: bool,
 }
 
+/// The turns of a `near` rule beside late rings, by when the other promise rang.
+pub type BesideRings = BTreeMap<i64, Vec<NearTurn>>;
+
+/// What reading one schedule worked out of its context, each once, good while nothing in that context changes.
+#[derive(Default)]
+pub struct Worked {
+  /// Those of `beside_late`, by the place of the rule.
+  beside: Mutex<BTreeMap<usize, Arc<BesideRings>>>,
+  to_a_late_ring: OnceLock<bool>,
+  late_since_the_clock: OnceLock<bool>,
+  waited: OnceLock<Arc<[i64]>>,
+}
+
 /// What reading a schedule asks of the world around it.
 pub trait Context {
+  /// Where a reading keeps what it works out; none where each is worked out anew.
+  fn worked(&self) -> Option<&Worked> {
+    None
+  }
   /// What tells this schedule's `any` times from another's.
   fn lineage(&self) -> i64;
   fn holiday(&self, country: &str, date: NaiveDate) -> DayHoliday;
@@ -252,6 +270,15 @@ const HORIZON: i64 = 200 * 366 * DAY_MS;
 
 /// The most `shift` moves a turn, in either direction.
 const SHIFT_REACH: i64 = 32 * DAY_MS;
+
+/// What one reading found of the turns after a moment.
+struct Window {
+  next: Next,
+  /// Turns by the moment they ring.
+  ringing: BTreeMap<i64, Vec<Ringing>>,
+  /// Past this moment a turn not read could still come before one that was.
+  settled: i64,
+}
 
 /// One schedule being read.
 struct Scan<'a> {
@@ -393,13 +420,32 @@ impl<'a> Scan<'a> {
 
   /// The first turn ringing after `after`, `unless` and a pause aside.
   fn first_after(&self, after: i64) -> Next {
+    self.window(after).next
+  }
+
+  /// The moments of the turns that ring after `after`, every one of them as far as `window` settled them.
+  fn moments(&self, after: i64, window: &Window) -> Vec<i64> {
+    let ruled = window
+      .ringing
+      .iter()
+      .filter(|(at, turns)| **at > after && **at <= window.settled && self.rung_at(**at, turns).is_some());
+    let mut moments: BTreeSet<i64> = ruled.map(|(at, _)| *at).collect();
+    let mut from = after;
+    while let Some(due) = self.set_by_hand(from).filter(|due| due.at <= window.settled) {
+      from = due.at;
+      moments.insert(from);
+    }
+
+    moments.into_iter().collect()
+  }
+
+  fn window(&self, after: i64) -> Window {
     let margin = if self.schedule.shift.is_some() { SHIFT_REACH } else { 2 * DAY_MS };
     let by_hand = self.set_by_hand(after);
-    // Turns by the moment they ring.
     let mut ringing: BTreeMap<i64, Vec<Ringing>> = BTreeMap::new();
     let mut read_to = after.saturating_sub(margin);
     let mut width = margin + 2 * DAY_MS;
-    let (found, reaches) = loop {
+    let (found, reaches, settled) = loop {
       let hi = read_to.max(after).saturating_add(width);
       let mut turns = Vec::new();
       let reaches: Vec<Reach> = self
@@ -426,17 +472,22 @@ impl<'a> Scan<'a> {
       let found = ahead.find_map(|(at, turns)| self.rung_at(*at, turns));
       let beaten = by_hand.as_ref().is_some_and(|due| due.at <= settled);
       if found.is_some() || beaten || !more || hi.saturating_sub(after) > HORIZON {
-        break (found, reaches);
+        break (found, reaches, settled);
       }
 
       width = width.saturating_mul(2);
     };
 
-    match [found, by_hand].into_iter().flatten().min_by_key(|due| due.at) {
+    let next = match [found, by_hand].into_iter().flatten().min_by_key(|due| due.at) {
       Some(due) => Next::Due(due),
       None if reaches.iter().any(|reach| matches!(reach, Reach::More | Reach::Unfound)) => Next::Unfound,
       None if reaches.contains(&Reach::Waiting) => Next::Waiting,
       None => Next::Ended,
+    };
+    Window {
+      next,
+      ringing,
+      settled,
     }
   }
 }
@@ -467,6 +518,33 @@ pub fn next(schedule: &Schedule, after: i64, context: &dyn Context) -> Result<Ne
 
     after = due.at;
   }
+}
+
+/// `next`, with the moments of the turns after `after` that the same reading settled, the first of them that turn's.
+/// None where the turns hang on the moment they are read from: with `unless`, in a pause without an end, and for a
+/// signal's rule that rings once or has a `count`.
+pub fn next_ahead(
+  schedule: &Schedule,
+  after: i64,
+  context: &dyn Context,
+) -> Result<(Next, Vec<i64>), Invalid> {
+  let scan = Scan::new(schedule, context)?;
+  let from = match schedule.paused {
+    None => Some(after),
+    Some(_) => scan.resumes().map(|resumes| after.max(resumes - 1)),
+  };
+  let hangs = !schedule.unless.is_empty()
+    || schedule
+      .rules
+      .iter()
+      .any(|rule| rule.on.as_ref().is_some_and(|on| !on.each || rule.count.is_some()));
+  let Some(from) = from.filter(|_| !hangs) else {
+    return Ok((next(schedule, after, context)?, Vec::new()));
+  };
+  let window = scan.window(from);
+  let moments = scan.moments(from, &window);
+
+  Ok((window.next, moments))
 }
 
 /// The signals told late whose turns have not rung yet, each by its id with the place of a rule that may still ring for

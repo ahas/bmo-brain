@@ -1,6 +1,8 @@
 //! How a schedule's rules become turns: together, counted, taken out, moved, and waiting on something.
 
-use bmo_brain::schedule::{Defaults, Heard, HeldBack, HeldSignal, Name, Next, Told, held, local, settle};
+use bmo_brain::schedule::{
+  Defaults, Heard, HeldBack, HeldSignal, Name, Next, Told, held, local, next_ahead, settle,
+};
 use bmo_brain_client::Schedule;
 use serde_json::{Value, json};
 
@@ -947,4 +949,26 @@ fn what_the_grammar_cannot_read_is_refused() {
   refused(json!({ "rules": [{ "every": { "unit": "day", "times": [{ "sun": { "event": "set" } }] } }] }));
   // With no country, nothing can say which days are holidays.
   refused(json!({ "rules": [{ "every": { "unit": "day", "days": [{ "kinds": ["off"] }] } }] }));
+}
+
+/// What a chain of promises reads another's turns from is what reading them one by one finds.
+#[test]
+fn the_turns_one_reading_settles_are_those_found_one_by_one() {
+  let world = World::default();
+  let schedule = settled(json!({
+    "rules": [daily_at("09:00"), { "at": ["2027-01-09T12:00"] }],
+    "except": [{ "weekdays": ["sunday"] }],
+    "shift": "before",
+    "changes": [{ "turn": at("2026-12-28 09:00") }, { "turn": at("2026-12-30 09:00"), "to": "2027-01-02T07:00" }],
+    "also": ["2027-01-05T18:00"]
+  }));
+
+  let mut after = written();
+  for _ in 0..8 {
+    let (next, moments) = next_ahead(&schedule, after, &world).expect("a readable schedule");
+    let one_by_one = turns(&schedule, after, moments.len(), &world);
+    assert_eq!(moments, one_by_one.iter().map(|due| due.at).collect::<Vec<_>>());
+    assert_eq!(next, first(&schedule, after, &world));
+    after = *moments.last().expect("a daily rule gives turns");
+  }
 }

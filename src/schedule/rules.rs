@@ -1,6 +1,8 @@
 //! The turns of one rule between two moments, before `except`, `shift` and `changes` act on them.
 
+use std::cell::{LazyCell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, PoisonError};
 
 use bmo_brain_client::{CountFrom, DaySet, Every, Near, On, Rule, Signal, Span, TimeSpec, Unit, WallTime};
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
@@ -8,7 +10,7 @@ use chrono_tz::Tz;
 
 use super::days::{self, Holidays};
 use super::times::{self, DAY_MS, DayClock, MINUTE_MS};
-use super::{GivenTurns, Heard, HeldSignal, LateRing, Name, NearTurn, Scan, SourceTurn};
+use super::{BesideRings, GivenTurns, Heard, HeldSignal, LateRing, Name, NearTurn, Scan, SourceTurn};
 
 /// What still acts on a turn past the moment its rule gave it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -401,10 +403,12 @@ fn chained(reading: &mut Reading, every: &Every, start: NaiveDateTime) -> Reach 
 /// The turns of a `near` rule beside the late rings of the other promise.
 struct NearTurns<'a, 'b> {
   scan: &'a Scan<'b>,
+  index: usize,
   zone: Tz,
   near: &'a Near,
   bounds: (Option<i64>, Option<i64>),
-  late: Vec<LateRing>,
+  /// The late rings of the other promise, by when it rang.
+  late: BTreeMap<i64, Vec<LateRing>>,
   given: GivenTurns,
 }
 
@@ -412,12 +416,17 @@ impl<'a, 'b> NearTurns<'a, 'b> {
   fn new(scan: &'a Scan<'b>, index: usize, rule: &'a Rule, near: &'a Near) -> Self {
     let zone = scan.zone_of(rule);
     let bound = |bound: Option<WallTime>| bound.map(|bound| times::instant(zone, bound.0));
+    let mut late: BTreeMap<i64, Vec<LateRing>> = BTreeMap::new();
+    for ring in scan.context.late_rings(&near.of, near.edge) {
+      late.entry(ring.at).or_default().push(ring);
+    }
     Self {
       scan,
+      index,
       zone,
       near,
       bounds: (bound(rule.start), bound(rule.until)),
-      late: scan.context.late_rings(&near.of, near.edge),
+      late,
       given: scan.context.given(index),
     }
   }
@@ -439,11 +448,24 @@ impl<'a, 'b> NearTurns<'a, 'b> {
 
   /// The turns by the ring of the other promise they are beside: each it shows as late, and each it showed before its
   /// rules were changed.
-  fn by_ring(&self) -> BTreeMap<i64, Vec<NearTurn>> {
+  fn by_ring(&self) -> Arc<BesideRings> {
+    let Some(worked) = self.scan.context.worked() else {
+      return Arc::new(self.read_by_ring());
+    };
+    let kept = || worked.beside.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = kept().get(&self.index).cloned();
+    known.unwrap_or_else(|| {
+      let rings = Arc::new(self.read_by_ring());
+      kept().insert(self.index, rings.clone());
+      rings
+    })
+  }
+
+  fn read_by_ring(&self) -> BesideRings {
     let shown = |found: &i64| {
       self.scan.context.source_turn(&self.near.of, self.near.edge, found - 1) == SourceTurn::At(*found)
     };
-    let late: BTreeSet<i64> = self.late.iter().map(|late| late.at).filter(shown).collect();
+    let late: BTreeSet<i64> = self.late.keys().copied().filter(shown).collect();
     let kept: Vec<i64> = self.given.keys().copied().filter(|found| !late.contains(found)).collect();
     // The moments its signals still give, which a change of its other rules does not move.
     let own = if kept.is_empty() {
@@ -525,7 +547,7 @@ impl<'a, 'b> NearTurns<'a, 'b> {
       return turns;
     }
 
-    let late = self.late.iter().filter(|late| late.at == found);
+    let late = self.late.get(&found).into_iter().flatten();
     let own: BTreeSet<i64> = late
       .filter_map(|late| late.own.filter(|own| *own < found))
       .map(|own| self.after(own))
@@ -548,7 +570,7 @@ impl<'a, 'b> NearTurns<'a, 'b> {
 /// `schedule::beside_late`.
 pub(super) fn beside_late(scan: &Scan, index: usize, rule: &Rule) -> Vec<NearTurn> {
   let Some(near) = &rule.near else { return Vec::new() };
-  NearTurns::new(scan, index, rule, near).by_ring().into_values().flatten().collect()
+  NearTurns::new(scan, index, rule, near).by_ring().values().flatten().copied().collect()
 }
 
 /// So far from another's turns.
@@ -569,10 +591,9 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
   let mut cursor = times::moved(reading.zone, first.unwrap_or(reading.lo), back).saturating_sub(2 * DAY_MS);
   let turns =
     NearTurns::new(reading.scan, reading.index, &reading.scan.schedule.rules[reading.index], near);
-  let late_founds: BTreeSet<i64> = turns.late.iter().map(|late| late.at).collect();
   // Those the other promise rings only for the signal's own moment.
-  let added: BTreeSet<i64> = turns.late.iter().filter(|late| late.added).map(|late| late.at).collect();
-  let mut late = turns.by_ring();
+  let added = |found: &i64| turns.late.get(found).is_some_and(|rings| rings.iter().any(|ring| ring.added));
+  let mut late = BesideRings::clone(&turns.by_ring());
   late.retain(|_, given| !given.is_empty());
   // The turns that ring, each by the ring of the other it is beside, which takes one place whatever turns it gives:
   // those that rang beside a late ring first, whatever comes before them.
@@ -609,7 +630,7 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
 
     // One kept from before the other's rules were changed takes no place, as that one has forgotten those that rang.
     let shown = next == Some(found);
-    let added = added.contains(&found);
+    let added = added(&found);
     let given = late.remove(&found);
     let again = |given: &NearTurn| ringing.get(&given.turn).is_some_and(|by| *by != found);
     let again = given.as_ref().is_some_and(|given| given.iter().all(again));
@@ -634,7 +655,7 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
           beyond |= !ring_beside_late(reading, given);
         }
       }
-    } else if !late_founds.contains(&found) && turns.rests(turn).is_some() && (!counted || rings(turn)) {
+    } else if !turns.late.contains_key(&found) && turns.rests(turn).is_some() && (!counted || rings(turn)) {
       beyond |= turn > reading.hi;
       reading.moment(Name::At(turn), turn, Moves::AsSaid);
     }
@@ -724,7 +745,7 @@ struct Listening<'a, 'b> {
   /// last reading shows it: one held back keeps what was found of it.
   overtaken: bool,
   /// When those told late that rang would have, a whole offset after the telling.
-  waited: Vec<i64>,
+  waited: Arc<[i64]>,
   /// What was heard of each signal, oldest first.
   found: Vec<Vec<Awaited>>,
 }
@@ -748,7 +769,7 @@ impl<'a, 'b> Listening<'a, 'b> {
       waited: if on.each && !counted && scan.schedule.unless.is_empty() {
         waited(scan)
       } else {
-        Vec::new()
+        Arc::default()
       },
       found: Vec::new(),
     };
@@ -1052,58 +1073,101 @@ fn wanted(on: &On) -> Vec<Signal> {
 
 /// Whether what was read last is the ring of a signal told late, or a turn near one.
 fn read_to_a_late_ring(scan: &Scan) -> bool {
-  let Some(cursor) = scan.context.cursor() else { return false };
-  let mut rules = scan.schedule.rules.iter().enumerate();
-  rules.any(|(index, rule)| match &rule.on {
-    Some(on) => rang_late(scan, index, rule, on, cursor),
-    None => near_late_rung(scan, index, rule).iter().any(|ring| ring.at == cursor),
-  })
+  let read = || {
+    let Some(cursor) = scan.context.cursor() else { return false };
+    let mut rules = scan.schedule.rules.iter().enumerate();
+    rules.any(|(index, rule)| match &rule.on {
+      Some(on) => Listened::new(scan, index, rule, on).rang_late(cursor),
+      None => near_late_rung(scan, index, rule).iter().any(|ring| ring.at == cursor),
+    })
+  };
+  scan
+    .context
+    .worked()
+    .map_or_else(read, |worked| *worked.to_a_late_ring.get_or_init(read))
 }
 
 /// When the signals told late that rang would have, had each waited its whole offset from the telling.
-fn waited(scan: &Scan) -> Vec<i64> {
-  let rules = scan.schedule.rules.iter().enumerate();
-  let on = rules.filter_map(|(index, rule)| Some((index, rule, rule.on.as_ref()?)));
-  on.flat_map(|(index, rule, on)| {
-    let (rang, zone) = (scan.context.rang(index), scan.zone_of(rule));
-    let start = rule.start.map_or(i64::MIN, |start| times::instant(zone, start.0));
-    let heard: Vec<Heard> = wanted(on)
-      .iter()
-      .flat_map(|signal| scan.context.awaited(index, signal, start))
-      .collect();
-    let late = |heard: &Heard| rang.get(&heard.id).is_some_and(|at| rang_late(scan, index, rule, on, *at));
-    let rung = heard.into_iter().filter(late);
-    let after = rung.map(|heard| times::moved(zone, heard.heard_at, on.offset));
-    after
-      .filter_map(|at| scan.rests(zone, at, Moves::AsSaid))
-      .map(|(at, _)| at)
-      .collect::<Vec<_>>()
-  })
-  .collect()
+fn waited(scan: &Scan) -> Arc<[i64]> {
+  let read = || {
+    let rules = scan.schedule.rules.iter().enumerate();
+    let on = rules.filter_map(|(index, rule)| Some(Listened::new(scan, index, rule, rule.on.as_ref()?)));
+    on.flat_map(|listened| {
+      let late = |heard: &&Heard| listened.rang.get(&heard.id).is_some_and(|at| listened.rang_late(*at));
+      let rung = listened.heard().iter().filter(late);
+      rung.filter_map(|heard| listened.turn_after(heard.heard_at)).collect::<Vec<_>>()
+    })
+    .collect()
+  };
+  scan
+    .context
+    .worked()
+    .map_or_else(read, |worked| worked.waited.get_or_init(read).clone())
 }
 
-/// Whether a signal told late rang by the rule at `at`. A rule with a `count`, or one that rings once, keeps the rings
-/// of those told in time as well, so there it is one no signal's own turn stands at.
-fn rang_late(scan: &Scan, index: usize, rule: &Rule, on: &On, at: i64) -> bool {
-  let rang = scan.context.rang(index);
-  if !rang.iter().any(|(name, rung)| *rung == at && !Name::is_deadline(name)) {
-    return false;
+/// What one `on` rule rang and heard, each read once however many of its rings are asked about.
+struct Listened<'a, 'b> {
+  scan: &'a Scan<'b>,
+  index: usize,
+  rule: &'a Rule,
+  on: &'a On,
+  rang: BTreeMap<String, i64>,
+  /// When it rang for a signal.
+  signalled: BTreeSet<i64>,
+  heard: OnceCell<Vec<Heard>>,
+  /// The turns of the signals heard, each counted from its own moment.
+  own: OnceCell<BTreeSet<i64>>,
+}
+
+impl<'a, 'b> Listened<'a, 'b> {
+  fn new(scan: &'a Scan<'b>, index: usize, rule: &'a Rule, on: &'a On) -> Self {
+    let rang = scan.context.rang(index);
+    let signals = rang.iter().filter(|(name, _)| !Name::is_deadline(name));
+    Self {
+      scan,
+      index,
+      rule,
+      on,
+      signalled: signals.map(|(_, at)| *at).collect(),
+      rang,
+      heard: OnceCell::new(),
+      own: OnceCell::new(),
+    }
   }
 
-  if on.each && rule.count.is_none() {
-    return true;
+  fn heard(&self) -> &[Heard] {
+    self.heard.get_or_init(|| {
+      let zone = self.scan.zone_of(self.rule);
+      let start = self.rule.start.map_or(i64::MIN, |start| times::instant(zone, start.0));
+      let wanted = wanted(self.on);
+      wanted
+        .iter()
+        .flat_map(|signal| self.scan.context.awaited(self.index, signal, start))
+        .collect()
+    })
   }
 
-  let zone = scan.zone_of(rule);
-  let start = rule.start.map_or(i64::MIN, |start| times::instant(zone, start.0));
-  let own_turn = |heard: &Heard| {
-    let turn = times::moved(zone, heard.happened, on.offset);
-    scan.rests(zone, turn, Moves::AsSaid).is_some_and(|(own, _)| own == at)
-  };
-  !wanted(on)
-    .iter()
-    .flat_map(|signal| scan.context.awaited(index, signal, start))
-    .any(|heard| own_turn(&heard))
+  /// The turn of what came at `at`; none where `except` drops it.
+  fn turn_after(&self, at: i64) -> Option<i64> {
+    let zone = self.scan.zone_of(self.rule);
+    let turn = times::moved(zone, at, self.on.offset);
+    self.scan.rests(zone, turn, Moves::AsSaid).map(|(at, _)| at)
+  }
+
+  /// Whether a signal told late rang by the rule at `at`. A rule with a `count`, or one that rings once, keeps the rings
+  /// of those told in time as well, so there it is one no signal's own turn stands at.
+  fn rang_late(&self, at: i64) -> bool {
+    if !self.signalled.contains(&at) {
+      return false;
+    }
+
+    if self.on.each && self.rule.count.is_none() {
+      return true;
+    }
+
+    let own = || self.heard().iter().filter_map(|heard| self.turn_after(heard.happened)).collect();
+    !self.own.get_or_init(own).contains(&at)
+  }
 }
 
 /// The turns of a `near` rule beside late rings of the other promise, as that one shows them now, those still ahead
@@ -1114,12 +1178,12 @@ fn near_late(scan: &Scan, index: usize, rule: &Rule) -> Vec<LateRing> {
   let last = scan.context.told(index).last;
   let beside = NearTurns::new(scan, index, rule, near);
   let mut rings = Vec::new();
-  for given in beside.by_ring().into_values().flatten() {
+  for given in beside.by_ring().values().flatten() {
     let Some(at) = given.at else { continue };
     let added = given.turn != beside.after(given.found);
     // One moved by hand counts from where it was moved to.
     let stands = !added && last.is_some_and(|last| at <= last) && beside.rests(given.turn) == Some(at);
-    for late in beside.late.iter().filter(|late| late.at == given.found) {
+    for late in beside.late.get(&given.found).into_iter().flatten() {
       let own = late.own.filter(|_| stands).map(|own| beside.after(own));
       let own = own.and_then(|own| Some(scan.rests(beside.zone, own, Moves::AsSaid)?.0));
       rings.push(LateRing { at, own, added });
@@ -1149,18 +1213,11 @@ pub(super) fn near_late_rung(scan: &Scan, index: usize, rule: &Rule) -> Vec<Late
 
 /// The turn of the signals kept under `name`, counted from the last of their own moments; none where `except` drops it or
 /// one of them is no longer kept.
-fn own_turn(scan: &Scan, index: usize, rule: &Rule, on: &On, name: &str) -> Option<i64> {
-  let zone = scan.zone_of(rule);
-  let start = rule.start.map_or(i64::MIN, |start| times::instant(zone, start.0));
-  let heard: Vec<Heard> = wanted(on)
-    .iter()
-    .flat_map(|signal| scan.context.awaited(index, signal, start))
-    .collect();
+fn own_turn(listened: &Listened, happened: &BTreeMap<&str, i64>, name: &str) -> Option<i64> {
   let ids = name.strip_prefix("signal:").unwrap_or(name);
-  let happened = |id: &str| heard.iter().find(|heard| heard.id == id).map(|heard| heard.happened);
-  let last = happened(ids)
-    .or_else(|| ids.split('+').map(happened).collect::<Option<Vec<_>>>()?.into_iter().max())?;
-  scan.rests(zone, times::moved(zone, last, on.offset), Moves::AsSaid).map(|(at, _)| at)
+  let of = |id: &str| happened.get(id).copied();
+  let last = of(ids).or_else(|| ids.split('+').map(of).collect::<Option<Vec<_>>>()?.into_iter().max())?;
+  listened.turn_after(last)
 }
 
 /// The turns each signal kept gives from the moment it really happened, though the rules were changed since.
@@ -1187,12 +1244,17 @@ pub(super) fn late_rings(scan: &Scan) -> Vec<LateRing> {
   rules
     .flat_map(|(index, rule)| match &rule.on {
       Some(on) => {
-        let rang = scan.context.rang(index).into_iter();
-        let late = rang.filter(|(_, at)| rang_late(scan, index, rule, on, *at));
+        let listened = Listened::new(scan, index, rule, on);
+        // The first of an id stands, as one heard under two of the rule's signals is one.
+        let happened = LazyCell::new(|| {
+          let heard = listened.heard().iter().rev();
+          heard.map(|heard| (heard.id.as_str(), heard.happened)).collect::<BTreeMap<_, _>>()
+        });
+        let late = listened.rang.iter().filter(|(_, at)| listened.rang_late(**at));
         late
           .map(|(name, at)| LateRing {
-            at,
-            own: own_turn(scan, index, rule, on, &name),
+            at: *at,
+            own: own_turn(&listened, &happened, name),
             added: false,
           })
           .collect()
@@ -1205,6 +1267,14 @@ pub(super) fn late_rings(scan: &Scan) -> Vec<LateRing> {
 /// Whether a signal told late to an `each` rule without a `count`, or a turn near one, rang after the clock's last turn:
 /// those told in time that rang since stand on what it took the reading past.
 fn late_since_the_clock(scan: &Scan) -> bool {
+  let read = || read_late_since_the_clock(scan);
+  scan
+    .context
+    .worked()
+    .map_or_else(read, |worked| *worked.late_since_the_clock.get_or_init(read))
+}
+
+fn read_late_since_the_clock(scan: &Scan) -> bool {
   let Some(cursor) = scan.context.cursor() else { return false };
   let mut clock = None;
   let mut late = Vec::new();

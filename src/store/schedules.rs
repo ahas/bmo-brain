@@ -24,8 +24,8 @@ use super::{Fault, Held, Store, limit, now};
 use crate::config::ScheduleConfig;
 use crate::schedule::{
   self, Beside, Context, DayHoliday, Defaults, Due, GivenTurns, Heard, HeldBack, HeldSignal, LateRing,
-  Name, Next, SourceTurn, Told, Year, beside_late, held, holiday, late_rings, machine_zone, next,
-  own_turns, rang_beside_late,
+  Name, Next, SourceTurn, Told, Worked, Year, beside_late, held, holiday, late_rings, machine_zone, next,
+  next_ahead, own_turns, rang_beside_late,
 };
 
 /// How long the turns given beside a late ring stay known once the other promise shows it no more.
@@ -176,6 +176,8 @@ struct Source {
   /// asks for the same at every step.
   late: OnceLock<Vec<LateRing>>,
   turns: Mutex<BTreeMap<(bool, i64), SourceTurn>>,
+  /// The moments it rings after a moment, as far as one reading from there settled them.
+  ahead: Mutex<BTreeMap<i64, Vec<i64>>>,
 }
 
 /// How far a stored schedule has been read: when its rules were set, the last turn behind it, and when that was
@@ -208,6 +210,7 @@ pub(super) struct Facts {
   pub beside: BTreeMap<usize, Beside>,
   done: BTreeMap<usize, i64>,
   sources: Vec<(NearSource, Source)>,
+  worked: Worked,
 }
 
 pub(super) fn back(span: Span) -> Span {
@@ -301,21 +304,45 @@ impl Source {
     let zone = read.zone.as_deref().and_then(|zone| zone.parse().ok()).unwrap_or(chrono_tz::Tz::UTC);
     let mut from = schedule::moved(zone, after, back(lasts));
     for _ in 0..WALK {
-      match next(read, from, self.facts.as_ref()) {
-        Ok(Next::Due(due)) if self.ends.is_none_or(|ends| due.at <= ends) => {
-          let edge = schedule::moved(zone, due.at, lasts);
-          if edge > after {
-            return SourceTurn::At(edge);
-          }
-
-          from = due.at;
-        }
-        Ok(Next::Due(_) | Next::Ended) | Err(_) => return SourceTurn::Ended,
-        Ok(Next::Waiting | Next::Paused | Next::Unfound) => return SourceTurn::Waiting,
+      let at = match self.rings_after(read, from) {
+        Ok(at) if self.ends.is_none_or(|ends| at <= ends) => at,
+        Ok(_) => return SourceTurn::Ended,
+        Err(turn) => return turn,
+      };
+      let edge = schedule::moved(zone, at, lasts);
+      if edge > after {
+        return SourceTurn::At(edge);
       }
+
+      from = at;
     }
 
     SourceTurn::Waiting
+  }
+
+  /// When it rings first after `after`, or what stands where it does not.
+  fn rings_after(&self, read: &Schedule, after: i64) -> Result<i64, SourceTurn> {
+    let ahead = || self.ahead.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = ahead()
+      .range(..=after)
+      .next_back()
+      .and_then(|(_, moments)| moments.get(moments.partition_point(|at| *at <= after)).copied());
+    if let Some(at) = known {
+      return Ok(at);
+    }
+
+    let Ok((found, moments)) = next_ahead(read, after, self.facts.as_ref()) else {
+      return Err(SourceTurn::Ended);
+    };
+    if !moments.is_empty() {
+      ahead().insert(after, moments);
+    }
+
+    match found {
+      Next::Due(due) => Ok(due.at),
+      Next::Ended => Err(SourceTurn::Ended),
+      Next::Waiting | Next::Paused | Next::Unfound => Err(SourceTurn::Waiting),
+    }
   }
 
   fn late_rings(&self, edge: Edge) -> Vec<LateRing> {
@@ -397,6 +424,11 @@ impl Facts {
     Ok(())
   }
 
+  /// Drops what reading worked out, once something it rests on changed.
+  fn forget(&mut self) {
+    self.worked = Worked::default();
+  }
+
   /// Keeps when `due` rang where a later reading would not find it: a signal's told late, every turn of a rule with a
   /// `count`, the one of a rule that rings once, and of a rule near another promise the last and those beside late
   /// rings.
@@ -438,7 +470,10 @@ impl Facts {
       );
     }
 
-    self.mark_late(schedule)
+    self.forget();
+    self.mark_late(schedule)?;
+    self.forget();
+    Ok(())
   }
 
   /// What `keep` kept of the rule at `rule`, less the signals that are themselves no longer kept.
@@ -500,6 +535,10 @@ impl Facts {
 }
 
 impl Context for Facts {
+  fn worked(&self) -> Option<&Worked> {
+    Some(&self.worked)
+  }
+
   fn lineage(&self) -> i64 {
     self.seed
   }
@@ -888,6 +927,7 @@ pub(super) async fn facts(
   }
 
   facts.mark_late(schedule)?;
+  facts.forget();
   Ok(facts)
 }
 
@@ -1077,12 +1117,14 @@ async fn reckon(conn: &mut PgConnection, brain_id: i64, lineage: i64, at: i64) -
     let refused = |why: schedule::Invalid| Fault::BadRequest(why.0);
     started.late = Json(held(&schedule, started.cursor, started.cursor, &read).map_err(refused)?);
     read.late = holders(&started.late.0);
+    read.forget();
     for (rule, counted) in &mut started.told.0 {
       counted.beside = read.beside.get(rule).copied();
     }
     for near in (0..schedule.rules.len()).filter(|near| schedule.rules[*near].near.is_some()) {
       let given = read.given_now(&schedule, near, started.cursor);
       read.given.insert(near, given.clone());
+      read.forget();
       if !given.is_empty() || started.told.0.contains_key(&near) {
         started.told.0.entry(near).or_default().given = given;
       }
