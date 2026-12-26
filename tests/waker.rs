@@ -3449,3 +3449,119 @@ async fn a_rule_an_edit_adds_rings_for_no_signal_from_before_its_start() {
   assert!(turn > hours_on(3), "the turn of the rule that stood");
   assert_eq!(world.told_by(&[turn - MINUTE, turn, turn + DAY]).await, [0, 1, 1]);
 }
+
+#[tokio::test]
+async fn a_signal_whose_turn_a_near_turn_was_read_past_rings_as_it_is_told() {
+  // A promise that rings once, and one that rings each time with a `count` on the rule near it.
+  for count in [None, Some(3)] {
+    let world = World::new().await;
+    let sent = json!({ "on": { "event": "sent", "offset": { "hours": 1 } }, "start": "2020-01-01T00:00" });
+    let own = json!({ "at": ["2090-01-06T19:52", "2090-01-30T09:00"] });
+    let source = json!({ "rules": [sent, own], "shift": "after", "country": "KR" });
+    let source = world.promise("Look at the deployment", source).await;
+    let mut value = weekdays_near(source, 5);
+    value["shift"] = json!("before");
+    value["rules"].as_array_mut().unwrap().push(hourly(count));
+    let near = world.promise("Tell the team", value).await;
+    world.told_by(&[moment(6, "19:52")]).await;
+    world.told_of("sent", "first", moment(6, "17:31"), moment(6, "20:05")).await;
+    // Five hours after that ring is Saturday, so it keeps to the 23:31 the signal gives.
+    world.told_by(&[moment(6, "20:05"), moment(6, "23:31")]).await;
+    assert_eq!(world.times("Tell the team"), 1, "{count:?}");
+
+    world.told_at("second", moment(6, "22:08"), moment(7, "01:16")).await;
+    world.told_by(&[moment(7, "01:16")]).await;
+    assert_eq!(world.times("Tell the team"), 2, "{count:?}");
+
+    let near = world.standing(near).await;
+    world.moved(near, MemoryStatus::Invalidated).await;
+    let restore = serde_json::from_value(json!({ "actorName": "writer-a" })).unwrap();
+    world.served.client.memory_restore(world.brain, near, &restore).await.unwrap();
+    world.told_by(&[moment(9, "09:00"), moment(12, "09:00")]).await;
+    assert_eq!(world.times("Tell the team"), 2, "{count:?}, restored");
+  }
+}
+
+#[tokio::test]
+async fn a_turn_shift_pulls_behind_the_reading_rings_once_as_its_signal_is_told() {
+  // Twenty hours after the other's ring, and two hours before it: both on a Sunday, pulled to Friday.
+  for (hours, day) in [(20, 7), (-2, 8)] {
+    let world = World::new().await;
+    let source = json!({ "rules": [hourly(None), once("2090-01-30T09:00")["rules"][0]] });
+    let source = world.promise("Look at the deployment", source).await;
+    let mut value = weekdays_near(source, hours);
+    value["shift"] = json!("before");
+    world.promise("Tell the team", value).await;
+    world.read_back_to(moment(1, "09:00"), moment(6, "16:55")).await;
+
+    // Told in time, the other ringing an hour later.
+    let told = moment(day, "07:29");
+    world.told_at("first", told, told).await;
+    let clocks = [told, told + HOUR, moment(9, "12:00"), moment(12, "12:00")];
+    assert_eq!(world.times_by("Tell the team", &clocks).await, [1, 1, 1, 1], "{hours} hours");
+  }
+}
+
+#[tokio::test]
+async fn a_turn_shift_pulls_behind_the_reading_beside_a_late_ring_rings_as_the_other_does() {
+  let world = World::new().await;
+  let source = json!({ "rules": [hourly(None), once("2090-01-30T09:00")["rules"][0]],
+    "except": [{ "weekdays": ["saturday"] }], "country": "KR" });
+  let source = world.promise("Look at the deployment", source).await;
+  let mut value = weekdays_near(source, 5);
+  value["shift"] = json!("before");
+  world.promise("Tell the team", value).await;
+  world.read_back_to(moment(1, "09:00"), moment(6, "20:11")).await;
+
+  // The other rings late on Sunday; five hours after that is pulled back to Friday.
+  let told = moment(8, "01:29");
+  world.told_at("late", moment(6, "18:14"), told).await;
+  let clocks = [told, told + MINUTE, moment(9, "12:00"), moment(12, "12:00")];
+  assert_eq!(world.times_by("Tell the team", &clocks).await, [1, 1, 1, 1]);
+}
+
+#[tokio::test]
+async fn a_near_turn_read_past_unrung_after_the_last_ring_takes_no_place_of_a_count() {
+  let world = World::new().await;
+  let sent = json!({ "on": { "event": "deployed", "each": true, "offset": { "hours": 4 } },
+    "start": "2020-01-01T00:00" });
+  let source = json!({ "rules": [sent, once("2090-01-30T09:00")["rules"][0]] });
+  let source = world.promise("Look at the deployment", source).await;
+  let beside = json!({ "near": { "of": { "memory": source }, "offset": { "hours": -2 } }, "count": 2 });
+  let near = json!({ "rules": [beside, { "at": ["2090-01-06T12:30"] }] });
+  world.promise("Tell the team", near).await;
+  world.read_back_to(moment(1, "09:00"), moment(6, "08:00")).await;
+  world.told_at("first", moment(6, "08:00"), moment(6, "08:00")).await;
+  world.told_by(&["10:00", "12:00", "12:30"].map(|clock| moment(6, clock))).await;
+  assert_eq!(world.times("Tell the team"), 2);
+
+  // The other rings at 13:00; two hours before that was read past.
+  world.told_at("late", moment(6, "07:00"), moment(6, "13:00")).await;
+  world.told_by(&[moment(6, "13:00"), moment(6, "13:01")]).await;
+  assert_eq!(world.times("Tell the team"), 2);
+
+  world.told_at("second", moment(6, "14:00"), moment(6, "14:00")).await;
+  world.told_by(&["16:00", "18:00", "20:00"].map(|clock| moment(6, clock))).await;
+  assert_eq!(world.times("Tell the team"), 3);
+}
+
+#[tokio::test]
+async fn a_chain_beside_a_late_ring_keeps_to_its_count() {
+  let world = World::new().await;
+  let source = json!({ "rules": [hourly(None), { "at": ["2090-01-06T09:00"] }, once("2090-01-30T09:00")["rules"][0]],
+    "country": "KR" });
+  let source = world.promise("Look at the deployment", source).await;
+  let mut middle = weekdays_near(source, 24);
+  middle["rules"].as_array_mut().unwrap().push(json!({ "at": ["2090-01-09T09:00"] }));
+  let middle = world.promise("Tell the team", middle).await;
+  let mut last = weekdays_near(middle, 1);
+  last["rules"][0]["count"] = json!(1);
+  world.promise("Write it down", last).await;
+  world.told_by(&[moment(6, "09:00")]).await;
+
+  world.told_at("late", moment(5, "10:00"), moment(6, "09:30")).await;
+  let clocks = ["09:30", "11:00", "12:00"].map(|clock| moment(6, clock));
+  world.told_by(&clocks).await;
+  world.told_by(&[moment(9, "09:00"), moment(9, "10:00"), moment(12, "09:00")]).await;
+  assert_eq!(world.times("Write it down"), 1);
+}
