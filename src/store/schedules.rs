@@ -595,6 +595,10 @@ impl Context for Facts {
     self.marks.map(|marks| marks.cursor)
   }
 
+  fn settled_at(&self) -> Option<i64> {
+    self.marks.map(|marks| marks.settled_at)
+  }
+
   fn read_at(&self) -> Option<i64> {
     self.marks.map(|marks| marks.read_at)
   }

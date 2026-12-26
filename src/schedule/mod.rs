@@ -263,6 +263,10 @@ pub trait Context {
   fn cursor(&self) -> Option<i64> {
     None
   }
+  /// When its rules were set; none for one not read before.
+  fn settled_at(&self) -> Option<i64> {
+    None
+  }
   /// When the schedule was last read; none for one not read before.
   fn read_at(&self) -> Option<i64> {
     None

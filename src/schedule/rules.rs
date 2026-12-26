@@ -536,11 +536,15 @@ impl<'a, 'b> NearTurns<'a, 'b> {
     })
   }
 
-  /// Whether it was read past unrung since the rule last rang.
+  /// Whether it was read past unrung since the rule last rang, or before its rules were set.
   fn silent(&self, given: &NearTurn) -> bool {
     let last = self.scan.context.told(self.index).last;
+    let settled = self.scan.context.settled_at();
     let read_past = given.at.zip(self.scan.context.cursor()).filter(|(at, cursor)| at < cursor);
-    !given.rung && read_past.is_some_and(|(at, _)| last.is_none_or(|last| at > last))
+    !given.rung
+      && read_past.is_some_and(|(at, _)| {
+        last.is_none_or(|last| at > last) || settled.is_some_and(|settled| at <= settled)
+      })
   }
 
   /// Those that rang beside the ring at `found`.
