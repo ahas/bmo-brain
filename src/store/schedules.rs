@@ -25,7 +25,8 @@ use crate::config::ScheduleConfig;
 use crate::schedule::{
   self, Beside, Context, DayHoliday, Defaults, Due, GivenTurns, Heard, HeldBack, HeldSignal, LateRing,
   Name, Next, SourceTurn, Told, TurnTold, Worked, Year, beside_late, held, holiday, late_rings,
-  machine_zone, next, next_ahead, own_turns, passed_over, rang_beside_late, rang_pulled, told_behind,
+  machine_zone, next, next_ahead, own_turns, passed_over, rang_beside_late, rang_pulled, read_past,
+  told_behind,
 };
 
 /// How long the turns given beside a late ring stay known once the other promise shows it no more.
@@ -636,6 +637,12 @@ impl Context for Facts {
     turns.is_some_and(|turns| turns.contains(&turn))
   }
 
+  fn never_rang(&self, of: &NearSource, edge: Edge, at: i64) -> bool {
+    let source = self.sources.iter().find(|(named, _)| named == of);
+    let read = source.and_then(|(_, source)| Some((source, source.schedule.as_ref()?)));
+    read.is_some_and(|(source, read)| edge != Edge::Done && read_past(read, at, source.facts.as_ref()))
+  }
+
   fn turn_told(&self, of: &NearSource, edge: Edge, at: i64) -> Option<TurnTold> {
     let (_, source) = self.sources.iter().find(|(named, _)| named == of)?;
     let read = source.schedule.as_ref().filter(|_| edge != Edge::Done)?;
@@ -651,8 +658,12 @@ impl Context for Facts {
       let rules = due.rules.iter().filter(|_| due.at == at);
       rules.filter_map(|rule| told_behind(read, *rule, at, source.facts.as_ref())).min()
     };
+    // A source set or rung since that signal was heard no longer stands as it did then.
+    let read_at = source.facts.marks.map(|marks| marks.read_at);
     let named = told.map(|at| TurnTold { at, chained: false });
-    named.or_else(|| behind().map(|at| TurnTold { at, chained: true }))
+    named
+      .or_else(|| behind().map(|at| TurnTold { at, chained: true }))
+      .filter(|told| read_at.is_none_or(|read| read <= told.at))
   }
 
   fn done(&self, rule: usize) -> Option<i64> {

@@ -277,6 +277,11 @@ pub trait Context {
     false
   }
 
+  /// Whether another's turn at `at` is one it read past unrung.
+  fn never_rang(&self, _of: &NearSource, _edge: Edge, _at: i64) -> bool {
+    false
+  }
+
   /// When the first of the signals was told that another's turn at `at` rings for; none where no signal gives it.
   fn turn_told(&self, _of: &NearSource, _edge: Edge, _at: i64) -> Option<TurnTold> {
     None
@@ -620,6 +625,14 @@ pub fn rang_beside_late(
 pub struct TurnTold {
   pub at: i64,
   pub chained: bool,
+}
+
+/// Whether every `near` rule that gives a turn at `at` read it past unrung.
+pub fn read_past(schedule: &Schedule, at: i64, context: &dyn Context) -> bool {
+  let Ok(scan) = Scan::new(schedule, context) else { return false };
+  let rules = schedule.rules.iter().enumerate();
+  let mut given = rules.filter_map(|(index, rule)| rules::read_past(&scan, index, rule, at)).peekable();
+  given.peek().is_some() && given.all(|past| past)
 }
 
 /// When the signal was heard that the turn at `at` of the `near` rule at `rule` stands on.

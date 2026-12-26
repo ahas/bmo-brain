@@ -525,7 +525,8 @@ impl<'a, 'b> NearTurns<'a, 'b> {
   /// this schedule was not read since a signal of that one was told: at `rings`, or with none, as that signal was told.
   fn pulled(&self, found: i64, turn: i64, rings: Option<i64>) -> Option<NearTurn> {
     let (cursor, read_at) = (self.scan.context.cursor()?, self.scan.context.read_at()?);
-    if self.rests(turn)? > cursor || self.scan.change(turn).is_some() {
+    // Two turns of one moment are one turn: one within a minute of the reading has rung there.
+    if self.rests(turn)? > cursor - MINUTE_MS || self.scan.change(turn).is_some() {
       return None;
     }
 
@@ -626,6 +627,16 @@ pub(super) fn passed_over(scan: &Scan, index: usize, rule: &Rule, upto: i64) -> 
   let given = turns.by_ring();
   let passed = given.values().flatten().filter(|given| turns.unrung_before(given, upto));
   passed.map(|given| (given.found, given.turn)).collect()
+}
+
+/// `schedule::read_past`, of one rule; none where it gives no turn at `at`.
+pub(super) fn read_past(scan: &Scan, index: usize, rule: &Rule, at: i64) -> Option<bool> {
+  let near = rule.near.as_ref()?;
+  let turns = NearTurns::new(scan, index, rule, near);
+  let given = turns.by_ring();
+  let mut there = given.values().flatten().filter(|given| given.turn == at).peekable();
+  there.peek()?;
+  Some(there.all(|given| turns.silent(given)))
 }
 
 /// `schedule::told_behind`.
@@ -754,7 +765,14 @@ fn beside(reading: &mut Reading, near: &Near) -> Reach {
     // One `except` drops takes a place too, but none a turn counted from a signal's own moment, or one at the moment
     // of another.
     let placed = places > 0;
-    if counted && shown && turns.within(turn) && !added && !again && !silent.contains(&found) {
+    if counted
+      && shown
+      && turns.within(turn)
+      && !added
+      && !again
+      && !silent.contains(&found)
+      && !reading.scan.context.never_rang(&near.of, near.edge, found)
+    {
       places = places.saturating_sub(1);
     }
     let mut rings = |given: i64| {
