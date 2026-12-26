@@ -4,13 +4,17 @@ use std::cell::{LazyCell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 
-use bmo_brain_client::{CountFrom, DaySet, Every, Near, On, Rule, Signal, Span, TimeSpec, Unit, WallTime};
+use bmo_brain_client::{
+  CountFrom, DaySet, Every, Near, On, Rule, Shift, Signal, Span, TimeSpec, Unit, WallTime,
+};
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 
 use super::days::{self, Holidays};
 use super::times::{self, DAY_MS, DayClock, MINUTE_MS};
-use super::{BesideRings, GivenTurns, Heard, HeldSignal, LateRing, Name, NearTurn, Scan, SourceTurn};
+use super::{
+  BesideRings, GivenTurns, Heard, HeldSignal, LateRing, Name, NearTurn, SHIFT_REACH, Scan, SourceTurn,
+};
 
 /// What still acts on a turn past the moment its rule gave it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -600,6 +604,40 @@ impl<'a, 'b> NearTurns<'a, 'b> {
   }
 }
 
+/// `schedule::rang_pulled`.
+pub(super) fn rang_pulled(scan: &Scan, index: usize, rule: &Rule, at: i64) -> bool {
+  let pulls = scan.schedule.shift == Some(Shift::Before);
+  let (Some(near), Some(cursor), true) = (&rule.near, scan.context.cursor(), pulls) else {
+    return false;
+  };
+  let turns = NearTurns::new(scan, index, rule, near);
+  let mut from = times::moved(turns.zone, cursor, back(near.offset)).saturating_sub(2 * DAY_MS);
+  while let SourceTurn::At(found) = scan.context.source_turn(&near.of, near.edge, from) {
+    let turn = turns.after(found);
+    if found <= from || turn > cursor.saturating_add(SHIFT_REACH) {
+      break;
+    }
+
+    if turns.pulled(found, turn, None).is_some_and(|given| given.at == Some(at)) {
+      return true;
+    }
+    from = found;
+  }
+
+  false
+}
+
+fn back(span: Span) -> Span {
+  Span {
+    years: -span.years,
+    months: -span.months,
+    weeks: -span.weeks,
+    days: -span.days,
+    hours: -span.hours,
+    minutes: -span.minutes,
+  }
+}
+
 /// `schedule::beside_late`.
 pub(super) fn beside_late(scan: &Scan, index: usize, rule: &Rule) -> Vec<NearTurn> {
   let Some(near) = &rule.near else { return Vec::new() };
@@ -608,20 +646,13 @@ pub(super) fn beside_late(scan: &Scan, index: usize, rule: &Rule) -> Vec<NearTur
 
 /// So far from another's turns.
 fn beside(reading: &mut Reading, near: &Near) -> Reach {
-  let back = Span {
-    years: -near.offset.years,
-    months: -near.offset.months,
-    weeks: -near.offset.weeks,
-    days: -near.offset.days,
-    hours: -near.offset.hours,
-    minutes: -near.offset.minutes,
-  };
   let mut places = std::mem::replace(&mut reading.left, u32::MAX);
   let counted = places != u32::MAX;
   let count = usize::try_from(places).unwrap_or(usize::MAX);
   let first = if counted { reading.start } else { Some(reading.lo).max(reading.start) };
   // Two days early, for a date the offset's months or a clock change do not take back exactly.
-  let mut cursor = times::moved(reading.zone, first.unwrap_or(reading.lo), back).saturating_sub(2 * DAY_MS);
+  let mut cursor =
+    times::moved(reading.zone, first.unwrap_or(reading.lo), back(near.offset)).saturating_sub(2 * DAY_MS);
   let turns =
     NearTurns::new(reading.scan, reading.index, &reading.scan.schedule.rules[reading.index], near);
   // Those the other promise rings only for the signal's own moment.

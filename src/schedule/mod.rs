@@ -609,6 +609,18 @@ pub fn rang_beside_late(
   )
 }
 
+/// Whether the turn the `near` rule at `rule` rang at `at` was one `shift` had taken behind the reading before its
+/// signal was told.
+pub fn rang_pulled(
+  schedule: &Schedule,
+  rule: usize,
+  at: i64,
+  context: &dyn Context,
+) -> Result<bool, Invalid> {
+  let scan = Scan::new(schedule, context)?;
+  Ok(schedule.rules.get(rule).is_some_and(|given| rules::rang_pulled(&scan, rule, given, at)))
+}
+
 /// The turns the `near` rule at `rule` gives beside each late ring of the other promise.
 pub fn beside_late(
   schedule: &Schedule,

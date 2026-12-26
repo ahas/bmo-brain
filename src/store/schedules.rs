@@ -25,7 +25,7 @@ use crate::config::ScheduleConfig;
 use crate::schedule::{
   self, Beside, Context, DayHoliday, Defaults, Due, GivenTurns, Heard, HeldBack, HeldSignal, LateRing,
   Name, Next, SourceTurn, Told, Worked, Year, beside_late, held, holiday, late_rings, machine_zone, next,
-  next_ahead, own_turns, rang_beside_late,
+  next_ahead, own_turns, rang_beside_late, rang_pulled,
 };
 
 /// How long the turns given beside a late ring stay known once the other promise shows it no more.
@@ -460,14 +460,10 @@ impl Facts {
         given.insert(turn.turn, Some(due.at));
       }
     }
+    // One `shift` had taken behind the reading is a late ring to what is heard after it.
     for near in due.rules.iter().filter(|near| rule(**near).is_some_and(|rule| rule.near.is_some())) {
-      self.beside.insert(
-        *near,
-        Beside {
-          at: due.at,
-          late: false,
-        },
-      );
+      let late = rang_pulled(schedule, *near, due.at, self).map_err(|why| Fault::Failed(why.0))?;
+      self.beside.insert(*near, Beside { at: due.at, late });
     }
 
     self.forget();
