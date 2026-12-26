@@ -278,7 +278,7 @@ pub trait Context {
     false
   }
 
-  fn turn_told(&self, _of: &NearSource, _edge: Edge, _at: i64) -> Option<i64> {
+  fn turn_told(&self, _of: &NearSource, _edge: Edge, _at: i64) -> Option<TurnTold> {
     None
   }
   /// When a turn of the rule at `rule` was last said to be done.
@@ -613,6 +613,13 @@ pub fn rang_beside_late(
       .get(rule)
       .is_some_and(|given| rules::near_late_rung(&scan, rule, given).iter().any(|ring| ring.at == at)),
   )
+}
+
+/// When the signal behind a turn was heard, and whether it was found through a chain of `near` promises.
+#[derive(Debug, Clone, Copy)]
+pub struct TurnTold {
+  pub at: i64,
+  pub chained: bool,
 }
 
 /// When the signal was heard that the turn at `at` of the `near` rule at `rule` stands on.

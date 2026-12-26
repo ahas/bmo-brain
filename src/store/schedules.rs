@@ -24,8 +24,8 @@ use super::{Fault, Held, Store, limit, now};
 use crate::config::ScheduleConfig;
 use crate::schedule::{
   self, Beside, Context, DayHoliday, Defaults, Due, GivenTurns, Heard, HeldBack, HeldSignal, LateRing,
-  Name, Next, SourceTurn, Told, Worked, Year, beside_late, held, holiday, late_rings, machine_zone, next,
-  next_ahead, own_turns, passed_over, rang_beside_late, rang_pulled, told_behind,
+  Name, Next, SourceTurn, Told, TurnTold, Worked, Year, beside_late, held, holiday, late_rings,
+  machine_zone, next, next_ahead, own_turns, passed_over, rang_beside_late, rang_pulled, told_behind,
 };
 
 /// How long the turns given beside a late ring stay known once the other promise shows it no more.
@@ -636,7 +636,7 @@ impl Context for Facts {
     turns.is_some_and(|turns| turns.contains(&turn))
   }
 
-  fn turn_told(&self, of: &NearSource, edge: Edge, at: i64) -> Option<i64> {
+  fn turn_told(&self, of: &NearSource, edge: Edge, at: i64) -> Option<TurnTold> {
     let (_, source) = self.sources.iter().find(|(named, _)| named == of)?;
     let read = source.schedule.as_ref().filter(|_| edge != Edge::Done)?;
     let Ok(Next::Due(due)) = next(read, at - 1, source.facts.as_ref()) else { return None };
@@ -651,7 +651,8 @@ impl Context for Facts {
       let rules = due.rules.iter().filter(|_| due.at == at);
       rules.filter_map(|rule| told_behind(read, *rule, at, source.facts.as_ref())).min()
     };
-    told.or_else(behind)
+    let named = told.map(|at| TurnTold { at, chained: false });
+    named.or_else(|| behind().map(|at| TurnTold { at, chained: true }))
   }
 
   fn done(&self, rule: usize) -> Option<i64> {

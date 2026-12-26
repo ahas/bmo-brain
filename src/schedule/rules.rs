@@ -525,12 +525,17 @@ impl<'a, 'b> NearTurns<'a, 'b> {
   /// this schedule was not read since a signal of that one was told: at `rings`, or with none, as that signal was told.
   fn pulled(&self, found: i64, turn: i64, rings: Option<i64>) -> Option<NearTurn> {
     let (cursor, read_at) = (self.scan.context.cursor()?, self.scan.context.read_at()?);
-    let behind = turn > cursor && self.rests(turn)? <= cursor;
-    if !behind || self.scan.change(turn).is_some() {
+    if self.rests(turn)? > cursor || self.scan.change(turn).is_some() {
       return None;
     }
 
+    // Behind the reading as `shift` took it there, or as it took one of the chain it is counted along.
     let told = self.scan.context.turn_told(&self.near.of, self.near.edge, found)?;
+    if turn <= cursor && !told.chained {
+      return None;
+    }
+
+    let told = told.at;
     (told > read_at).then_some(NearTurn {
       found,
       turn,
@@ -635,7 +640,7 @@ pub(super) fn told_behind(scan: &Scan, index: usize, rule: &Rule, at: i64) -> Op
     }
 
     if turn == at || turns.rests(turn) == Some(at) {
-      return scan.context.turn_told(&near.of, near.edge, found);
+      return scan.context.turn_told(&near.of, near.edge, found).map(|told| told.at);
     }
     from = found;
   }
