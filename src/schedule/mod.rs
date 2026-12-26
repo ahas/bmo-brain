@@ -271,13 +271,13 @@ pub trait Context {
   fn read_at(&self) -> Option<i64> {
     None
   }
-  /// When the first of the signals was told that another's turn at `at` rings for; none where no signal gives it.
   /// Whether the turn at `turn` of the `near` rule at `rule`, beside the other's at `found`, was once read past
   /// unrung (`passed_over`).
   fn passed(&self, _rule: usize, _found: i64, _turn: i64) -> bool {
     false
   }
 
+  /// When the first of the signals was told that another's turn at `at` rings for; none where no signal gives it.
   fn turn_told(&self, _of: &NearSource, _edge: Edge, _at: i64) -> Option<TurnTold> {
     None
   }
