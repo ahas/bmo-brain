@@ -213,9 +213,10 @@ async fn a_holder_without_a_key_calls_once_under_the_token() {
   serving.abort();
 }
 
-/// An address nothing listens at, so a call to it is refused.
+/// An address nothing listens at, so a call to it is refused; on a loopback address of its own, since the port is free
+/// again and a stand-in of a test beside it may take it on 127.0.0.1.
 async fn closed_address() -> String {
-  TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().to_string()
+  TcpListener::bind("127.0.0.2:0").await.unwrap().local_addr().unwrap().to_string()
 }
 
 #[tokio::test(start_paused = true)]
