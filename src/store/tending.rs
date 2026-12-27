@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::brains::brain_of;
 use super::moves::Movable;
 use super::readings::{ANSWER_FORM, Candidate, Question, head, listed, prompt};
-use super::vectors::{dot, query_text, unit};
+use super::vectors::{EMBEDDING_PATIENCE, dot, query_text, unit};
 use super::{Fault, Held, Store, now};
 use crate::base::ClassifierConfig;
 use crate::classifier::{Model, number, numbers};
@@ -478,7 +478,7 @@ impl Store {
     let vectors = match vectors {
       Some(vectors) => vectors,
       None => {
-        let vectors = self.piece_vectors(&ask.words).await.concat();
+        let vectors = self.piece_vectors(&ask.words, EMBEDDING_PATIENCE).await.concat();
         if vectors.is_empty() {
           return Err("the words of an ask were not embedded".to_owned());
         }

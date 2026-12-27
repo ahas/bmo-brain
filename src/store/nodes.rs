@@ -434,7 +434,11 @@ impl Store {
     }
     let patience = std::time::Duration::from_millis(config.query_timeout_ms);
     match self.vectors.embed_within(&words, patience).await {
-      Ok(vectors) => words.into_iter().zip(vectors).collect(),
+      Ok(vectors) => words
+        .into_iter()
+        .zip(vectors)
+        .filter_map(|(word, vector)| Some((word, vector?)))
+        .collect(),
       Err(_) => Embedded::new(),
     }
   }

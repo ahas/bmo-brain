@@ -29,6 +29,15 @@ const UNKNOWN_MODEL_PAUSE: Duration = Duration::from_secs(60);
 /// no `unknown_model_pause_most_ms`.
 const UNKNOWN_MODEL_PAUSE_MOST: Duration = Duration::from_secs(3600);
 
+/// How long the brain waits for vectors where nothing a turn waits on stands behind the ask: a move's words and a
+/// check's replay.
+pub(super) const EMBEDDING_PATIENCE: Duration = Duration::from_secs(60);
+
+/// How often a text the engine had no room for is asked again at its length before it is cut, and the pause
+/// between two of those asks.
+const CROWDED_ASKS: usize = 5;
+const CROWDED_PAUSE: Duration = Duration::from_millis(100);
+
 /// The text the gateway is asked to embed before a refused text is recorded as the model's to refuse.
 const PROBE: &str = "ok";
 
@@ -196,6 +205,33 @@ impl Vectors {
     self.config.as_ref().map(|config| Duration::from_millis(config.query_timeout_ms))
   }
 
+  /// The texts embedded together, or one at a time where the gateway refuses or has no room for them together:
+  /// each text's vector, none where the model does not embed it.
+  async fn embed_each(
+    &self,
+    texts: &[String],
+    patience: Option<Duration>,
+  ) -> Result<Vec<Option<Vec<f32>>>, EmbedFailure> {
+    let Some(config) = &self.config else {
+      return Err(EmbedFailure::Failed("no embedding model is named".to_owned()));
+    };
+    let most = config.max_tokens as f64;
+    let together: Vec<String> = texts.iter().map(|text| cut(text, most)).collect();
+    match self.embed(&together, patience).await {
+      Ok(vectors) => Ok(vectors.into_iter().map(Some).collect()),
+      // The same texts would come back the same way one at a time.
+      Err(GatewayFault::UnknownModel(why)) => Err(EmbedFailure::UnknownModel(why)),
+      Err(GatewayFault::Refused(_) | GatewayFault::Crowded(_)) => {
+        let mut each = Vec::with_capacity(texts.len());
+        for text in texts {
+          each.push(self.embed_one(text, most, patience).await?);
+        }
+        Ok(each)
+      }
+      Err(GatewayFault::Down(why)) => Err(EmbedFailure::Failed(why)),
+    }
+  }
+
   /// The embedder woken: a row may lack a vector.
   pub fn wake(&self) {
     if self.config.is_some() {
@@ -284,9 +320,10 @@ impl Vectors {
   }
 
   /// The texts embedded by the gateway, in their order, or why not: the model unknown, where the gateway
-  /// answered that the name it was given is not one it holds, refused where it answered that the ask is not one
-  /// it takes, or down otherwise. An answer that carries vectors ends the state the first kind opens, and both
-  /// endings of that state are said in the journal, once each.
+  /// answered that the name it was given is not one it holds, crowded where the engine's context had no room for
+  /// the ask, refused where it answered that the ask is not one it takes, or down otherwise. An answer that
+  /// carries vectors ends the state the first kind opens, and both endings of that state are said in the journal,
+  /// once each.
   async fn embed(
     &self,
     texts: &[String],
@@ -320,9 +357,13 @@ impl Vectors {
         }
         return Err(GatewayFault::UnknownModel(why));
       }
-      return Err(match status.as_u16() {
-        400 => GatewayFault::Refused(why),
-        _ => GatewayFault::Down(why),
+      let says = |test: fn(&str) -> bool| said.as_deref().is_some_and(test);
+      return Err(if says(says_the_context_is_full) {
+        GatewayFault::Crowded(why)
+      } else if status.as_u16() == 400 || says(says_the_text_is_too_large) {
+        GatewayFault::Refused(why)
+      } else {
+        GatewayFault::Down(why)
       });
     }
     if self.note_the_model_known() {
@@ -349,59 +390,69 @@ impl Vectors {
     Ok(vectors)
   }
 
-  /// `embed` given up on after `patience`, the whole of it, a second key's ask and the answer's body too.
+  /// `embed_each` given up on after `patience`, the whole of it: every ask, a second key's and the answer's body
+  /// too.
   pub(crate) async fn embed_within(
     &self,
     texts: &[String],
     patience: Duration,
-  ) -> Result<Vec<Vec<f32>>, GatewayFault> {
-    tokio::time::timeout(patience, self.embed(texts, Some(patience)))
+  ) -> Result<Vec<Option<Vec<f32>>>, EmbedFailure> {
+    tokio::time::timeout(patience, self.embed_each(texts, Some(patience)))
       .await
       .unwrap_or_else(|_| {
-        Err(GatewayFault::Down(format!("no query vector within {} ms", patience.as_millis())))
+        Err(EmbedFailure::Failed(format!("no query vector within {} ms", patience.as_millis())))
       })
   }
 
-  /// One text embedded, cut to half as many tokens each time the gateway refuses it, down to the fewest: its
-  /// vector, none where it was refused even then, or why the gateway gave it no vector.
-  async fn embed_one(&self, text: &str, most: f64) -> Result<Option<Vec<f32>>, EmbedFailure> {
+  /// One text embedded: asked again as it is while the engine has no room for it, then cut to half as many
+  /// tokens each time it is still not taken, down to the fewest. Its vector, none where it was refused even then,
+  /// or why the gateway gave it no vector.
+  async fn embed_one(
+    &self,
+    text: &str,
+    most: f64,
+    patience: Option<Duration>,
+  ) -> Result<Option<Vec<f32>>, EmbedFailure> {
     let mut budget = most;
+    let mut crowded = 0;
     loop {
-      match self.embed(&[cut(text, budget)], None).await {
+      match self.embed(&[cut(text, budget)], patience).await {
         Ok(mut vectors) => return Ok(vectors.pop()),
         // An answer that the model is out of the gateway's table ends the ask: cutting the text answers nothing.
         Err(GatewayFault::UnknownModel(why)) => return Err(EmbedFailure::UnknownModel(why)),
-        Err(GatewayFault::Refused(_)) if budget > TOKENS_LEAST => budget = (budget / 2.0).max(TOKENS_LEAST),
+        // Another ask may hold the context, so the whole text is asked again before any of it is given up.
+        Err(GatewayFault::Crowded(_)) if crowded + 1 < CROWDED_ASKS => {
+          crowded += 1;
+          tokio::time::sleep(CROWDED_PAUSE).await;
+        }
+        Err(GatewayFault::Refused(_) | GatewayFault::Crowded(_)) if budget > TOKENS_LEAST => {
+          budget = (budget / 2.0).max(TOKENS_LEAST);
+          crowded = 0;
+        }
         // Refused even at the fewest tokens: the text is the model's to refuse only where the gateway takes a
         // text of two letters, else the gateway itself refuses every ask, and nothing is recorded.
         Err(GatewayFault::Refused(why)) => {
-          return match self.embed(&[PROBE.to_owned()], None).await {
+          return match self.embed(&[PROBE.to_owned()], patience).await {
             Ok(_) => Ok(None),
             Err(_) => Err(EmbedFailure::Failed(format!("{why}, and it refuses a text of two letters too"))),
           };
         }
-        Err(GatewayFault::Down(why)) => return Err(EmbedFailure::Failed(why)),
+        Err(GatewayFault::Crowded(why) | GatewayFault::Down(why)) => return Err(EmbedFailure::Failed(why)),
       }
     }
   }
 }
 
 /// Why the gateway gave no vectors.
-pub(crate) enum GatewayFault {
+enum GatewayFault {
   /// It answered that the ask is not one it takes: a text too long for the engine's context among them.
   Refused(String),
+  /// The engine's context had no room for the ask's texts beside each other or beside another ask's.
+  Crowded(String),
   /// It answered that the model the ask names is not one it holds.
   UnknownModel(String),
   /// It did not answer, or answered otherwise than with the vectors.
   Down(String),
-}
-
-impl GatewayFault {
-  fn said(self) -> String {
-    match self {
-      Self::Refused(why) | Self::UnknownModel(why) | Self::Down(why) => why,
-    }
-  }
 }
 
 /// Why a pass of the embedder came to an end.
@@ -447,6 +498,17 @@ const UNKNOWN_MODEL_SAYS: [&str; 7] = [
   "does not exist",
   "not supported",
 ];
+
+/// Whether the engine's own words say its context had no room for an ask: it answers this as a server error
+/// where the texts it runs together, one ask's or several's, overfill the context they share.
+fn says_the_context_is_full(said: &str) -> bool {
+  said.to_lowercase().contains("context size has been exceeded")
+}
+
+/// Whether the engine's own words say one text is larger than it can run.
+fn says_the_text_is_too_large(said: &str) -> bool {
+  said.to_lowercase().contains("too large to process")
+}
 
 /// A conservative count of a text's tokens, never asking the engine: a CJK or Hangul character counts as one
 /// token, any other three characters as one.
@@ -578,7 +640,6 @@ impl Store {
       return Ok(0);
     };
     let mut embedded = 0;
-    let most = config.max_tokens as f64;
     self.embed_phrasings(&config).await?;
     loop {
       let lacking: Vec<(i64, i64, String)> = sqlx::query_as(
@@ -602,35 +663,11 @@ impl Store {
         }
         return Ok(embedded);
       }
-      let texts: Vec<String> = lacking.iter().map(|(_, _, text)| cut(text, most)).collect();
-      // A batch the gateway refuses is embedded one text at a time, each cut shorter while it is refused; a text
-      // refused even at the fewest tokens is recorded as one the model does not embed.
-      let vectors: Vec<Option<Vec<f32>>> = match self.vectors.embed(&texts, None).await {
-        Ok(vectors) => vectors.into_iter().map(Some).collect(),
-        // An answer that the gateway does not know the model ends the pass at once: the texts are the same
-        // texts the next ask would carry, and every one of them would come back the same way.
-        Err(GatewayFault::UnknownModel(why)) => {
-          self.vectors.failed(&why);
-          return Err(EmbedFailure::UnknownModel(why));
-        }
-        Err(GatewayFault::Refused(_)) => {
-          let mut each = Vec::with_capacity(lacking.len());
-          for (_, _, text) in &lacking {
-            match self.vectors.embed_one(text, most).await {
-              Ok(vector) => each.push(vector),
-              Err(failure) => {
-                self.vectors.failed(failure.said());
-                return Err(failure);
-              }
-            }
-          }
-          each
-        }
-        Err(GatewayFault::Down(why)) => {
-          self.vectors.failed(&why);
-          return Err(EmbedFailure::Failed(why));
-        }
-      };
+      let texts: Vec<String> = lacking.iter().map(|(_, _, text)| text.clone()).collect();
+      // A text refused even at the fewest tokens is recorded as one the model does not embed.
+      let vectors = self.vectors.embed_each(&texts, None).await.inspect_err(|why| {
+        self.vectors.failed(why.said());
+      })?;
       self.vectors.answered();
       let at = now();
       for ((memory_id, brain_id, _), vector) in lacking.iter().zip(&vectors) {
@@ -679,7 +716,6 @@ impl Store {
   /// model refuses keeps the model's name and no vector, so it is not asked again.
   async fn embed_phrasings(&self, config: &EmbeddingConfig) -> Result<(), EmbedFailure> {
     let failed = |why: sqlx::Error| EmbedFailure::Failed(why.to_string());
-    let most = config.max_tokens as f64;
     loop {
       let lacking: Vec<(i64, String)> = sqlx::query_as(
         "SELECT p.node_id, p.text FROM node_phrasings p JOIN memories m ON m.id = p.node_id \
@@ -693,25 +729,10 @@ impl Store {
       if lacking.is_empty() {
         return Ok(());
       }
-      let texts: Vec<String> = lacking.iter().map(|(_, text)| cut(text, most)).collect();
-      let vectors: Vec<Option<Vec<f32>>> = match self.vectors.embed(&texts, None).await {
-        Ok(vectors) => vectors.into_iter().map(Some).collect(),
-        Err(GatewayFault::UnknownModel(why)) => {
-          self.vectors.failed(&why);
-          return Err(EmbedFailure::UnknownModel(why));
-        }
-        Err(GatewayFault::Refused(_)) => {
-          let mut each = Vec::with_capacity(lacking.len());
-          for (_, text) in &lacking {
-            each.push(self.vectors.embed_one(text, most).await?);
-          }
-          each
-        }
-        Err(GatewayFault::Down(why)) => {
-          self.vectors.failed(&why);
-          return Err(EmbedFailure::Failed(why));
-        }
-      };
+      let texts: Vec<String> = lacking.iter().map(|(_, text)| text.clone()).collect();
+      let vectors = self.vectors.embed_each(&texts, None).await.inspect_err(|why| {
+        self.vectors.failed(why.said());
+      })?;
       self.vectors.answered();
       for ((node_id, text), vector) in lacking.iter().zip(&vectors) {
         sqlx::query("UPDATE node_phrasings SET model = $3, vector = $4 WHERE node_id = $1 AND text = $2")
@@ -724,6 +745,16 @@ impl Store {
           .map_err(failed)?;
       }
       self.vectors.embedded.send_modify(|count| *count = count.wrapping_add(1));
+    }
+  }
+
+  /// How long an ask's words are waited for: a check's replay reads what a turn would, however long the vectors
+  /// take, and any other ask waits the configured time.
+  pub(super) fn words_patience(&self) -> Duration {
+    if self.gathering || self.measuring {
+      EMBEDDING_PATIENCE
+    } else {
+      self.vectors.patience().unwrap_or_default()
     }
   }
 
@@ -749,11 +780,10 @@ impl Store {
       Asking::Recall => &config.recall_instruction,
     };
     let text = query_text(words, instruction, config.max_tokens as f64);
-    let patience = Duration::from_millis(config.query_timeout_ms);
-    match vectors.embed_within(&[text], patience).await {
+    match vectors.embed_within(&[text], self.words_patience()).await {
       Ok(mut answered) => {
         vectors.answered();
-        match answered.pop().as_deref().and_then(unit) {
+        match answered.pop().flatten().as_deref().and_then(unit) {
           Some(unit) => {
             vectors.vector_asks.fetch_add(1, Ordering::Relaxed);
             Some(Query { unit })
@@ -766,13 +796,13 @@ impl Store {
       }
       // An answer that the gateway does not know the model is no skipped ask: it is the answer that opens the
       // state in which every further search asks the gateway nothing at all.
-      Err(GatewayFault::UnknownModel(why)) => {
+      Err(EmbedFailure::UnknownModel(why)) => {
         vectors.failed(&why);
         vectors.word_asks.fetch_add(1, Ordering::Relaxed);
         None
       }
-      Err(fault) => {
-        vectors.failed(&fault.said());
+      Err(failure) => {
+        vectors.failed(failure.said());
         vectors.skipped.fetch_add(1, Ordering::Relaxed);
         vectors.word_asks.fetch_add(1, Ordering::Relaxed);
         None

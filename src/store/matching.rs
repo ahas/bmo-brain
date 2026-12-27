@@ -444,16 +444,13 @@ impl Store {
 
   /// The pieces of a turn's words embedded with no instruction, apart from the words whole and uncounted; none
   /// where the model gave no vectors in time.
-  pub(super) async fn piece_vectors(&self, words: &str) -> Vec<Vec<f32>> {
+  pub(super) async fn piece_vectors(&self, words: &str, patience: Duration) -> Vec<Vec<f32>> {
     let pieces = pieces(words);
-    let Some(patience) = self.vectors.patience() else {
-      return Vec::new();
-    };
-    if pieces.is_empty() || self.vectors.unknown_model().is_some() {
+    if pieces.is_empty() || !self.vectors.configured() || self.vectors.unknown_model().is_some() {
       return Vec::new();
     }
     match self.vectors.embed_within(&pieces, patience.max(Duration::from_millis(1))).await {
-      Ok(vectors) => vectors.iter().filter_map(|vector| unit(vector)).collect(),
+      Ok(vectors) => vectors.iter().flatten().filter_map(|vector| unit(vector)).collect(),
       Err(_) => Vec::new(),
     }
   }

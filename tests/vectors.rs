@@ -88,6 +88,11 @@ pub(crate) struct Gate {
   /// The most characters of a text the stand-in takes, none where zero; it refuses a batch holding a longer one,
   /// and always refuses a text that says `unembeddable`, as an engine refuses a text past its context.
   pub(crate) limit: Arc<AtomicUsize>,
+  /// How many asks more it answers as an engine whose context another ask holds.
+  pub(crate) crowded: Arc<AtomicUsize>,
+  /// The most characters the texts of one ask hold together, none where zero; past it the stand-in answers as an
+  /// engine whose context they overfill.
+  pub(crate) context: Arc<AtomicUsize>,
   /// The most characters of a text it answers at all, none where zero.
   pub(crate) slow_over: Arc<AtomicUsize>,
   /// Whether it leaves every ask unanswered.
@@ -137,6 +142,16 @@ async fn embeddings(
   if slow_over > 0 && texts.iter().any(|text| text.chars().count() > slow_over) {
     std::future::pending::<()>().await;
   }
+  let context = gate.context.load(Ordering::SeqCst);
+  let held = gate
+    .crowded
+    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+    .is_ok();
+  if held || context > 0 && texts.iter().map(|text| text.chars().count()).sum::<usize>() > context {
+    let error =
+      json!({ "code": 500, "message": "Context size has been exceeded.", "type": "server_error" });
+    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": error })));
+  }
   let limit = gate.limit.load(Ordering::SeqCst);
   if texts
     .iter()
@@ -174,6 +189,8 @@ impl Gateway {
       asks: Arc::new(AtomicUsize::new(0)),
       unknown: Arc::new(AtomicBool::new(false)),
       limit: Arc::new(AtomicUsize::new(0)),
+      crowded: Arc::new(AtomicUsize::new(0)),
+      context: Arc::new(AtomicUsize::new(0)),
       slow_over: Arc::new(AtomicUsize::new(0)),
       seen: Arc::new(std::sync::Mutex::new(Vec::new())),
       asked_at: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -590,6 +607,58 @@ async fn a_refused_batch_is_embedded_one_by_one_cut_shorter_and_a_text_refused_e
   assert_eq!(served.store.embed_backlog().await, Ok(0));
   assert_eq!(gateway.gate.asks.load(Ordering::SeqCst), asked);
   let _ = refused;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_text_the_engine_has_no_room_for_is_asked_again_whole_and_never_recorded_as_refused() {
+  let _held = HeldClock::held();
+  let gateway = Gateway::new().await;
+  let served = unfloored(gateway.config("stand-in")).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let text = "garden ".repeat(43);
+  let row = client.memory_add(brain, &memory(&text)).await.unwrap();
+
+  // The batch and the first two asks of the text alone find the context held.
+  gateway.gate.crowded.store(3, Ordering::SeqCst);
+  let store = served.store.clone();
+  let filling = tokio::spawn(async move { store.embed_backlog().await });
+  gateway.looked(4).await;
+  assert_eq!(filling.await.unwrap(), Ok(1));
+  assert_eq!(vectors_of(&served.store, "stand-in").await, [row.id]);
+  let seen = gateway.gate.seen.lock().unwrap().clone();
+  assert_eq!(seen, vec![row.text.clone(); 4]);
+
+  // A context that stays full down to the fewest tokens fails the pass and records nothing.
+  client.memory_add(brain, &memory("The dog sleeps.")).await.unwrap();
+  gateway.gate.crowded.store(usize::MAX, Ordering::SeqCst);
+  let store = served.store.clone();
+  let filling = tokio::spawn(async move { store.embed_backlog().await });
+  // The batch, then five asks at each of the lengths of 480, 240, 120 and 64 tokens.
+  gateway.looked(4 + 1 + 4 * 5).await;
+  assert!(filling.await.unwrap().is_err());
+  let health = client.health().await.unwrap().embedding.unwrap();
+  assert_eq!((health.vectorised, health.lacking, health.rejected), (1, 1, 0));
+}
+
+#[tokio::test]
+async fn rows_that_overfill_the_context_together_are_each_embedded() {
+  let gateway = Gateway::new().await;
+  let served = unfloored(gateway.config("stand-in")).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let mut rows = Vec::new();
+  for text in [
+    "The dog sleeps in the garden.",
+    "The car is parked outside.",
+    "The keys hang by the door.",
+  ] {
+    rows.push(client.memory_add(brain, &memory(text)).await.unwrap().id);
+  }
+  // Each fits alone, and no two together.
+  gateway.gate.context.store(40, Ordering::SeqCst);
+  assert_eq!(served.store.embed_backlog().await, Ok(3));
+  assert_eq!(vectors_of(&served.store, "stand-in").await, rows);
 }
 
 #[tokio::test]

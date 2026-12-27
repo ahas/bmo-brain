@@ -3,7 +3,6 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::time::Duration;
 
 use bmo_brain_client::{Brain, BrainKind, MemoryMerge, Relation, SubjectKey};
 use serde::{Deserialize, Serialize};
@@ -16,12 +15,11 @@ use super::nodes::{ALWAYS_KEY, Link, NODE_ACTOR, hold_brain, link, standing_node
 use super::rows::{link_subjects, subject_ids_of};
 use super::schedules::{hand_on_schedule, refresh_schedule};
 use super::subjects::{subject_found_or_made, subject_id};
-use super::vectors::{dot, unit};
+use super::vectors::{EMBEDDING_PATIENCE, dot, unit};
 use super::versions::MemoryRow;
 use super::{Fault, Held, Store, now, publish, rows_of};
 
 const EMBEDDED_AT_ONCE: usize = 32;
-const EMBEDDING_PATIENCE: Duration = Duration::from_secs(60);
 
 /// The writer a move's new rows name.
 const MOVER: &str = "nodes-move";
@@ -377,8 +375,8 @@ impl Store {
     )
   }
 
-  /// The vectors of these words, asked a few at a time and waited for as long as a command waits; why not
-  /// otherwise.
+  /// The vectors of these words, asked a few at a time and waited for as long as a command waits, an empty one
+  /// for a word the model does not embed; why not otherwise.
   pub async fn embed_texts(&self, words: &[String]) -> Result<Vec<Vec<f32>>, String> {
     if self.vectors.config.is_none() {
       return Ok(vec![Vec::new(); words.len()]);
@@ -389,8 +387,8 @@ impl Store {
         .vectors
         .embed_within(chunk, EMBEDDING_PATIENCE)
         .await
-        .map_err(|_| "the words were not embedded".to_owned())?;
-      vectors.extend(came);
+        .map_err(|why| format!("the words were not embedded: {why}"))?;
+      vectors.extend(came.into_iter().map(Option::unwrap_or_default));
     }
     Ok(vectors)
   }

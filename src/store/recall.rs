@@ -661,7 +661,9 @@ impl Store {
       && (self.experience.holds(brain_id) || self.has_nodes(&mut tx, brain_id).await?)
     {
       let (store, words) = (self.clone(), ask.words.clone());
-      embedding.pieces.spawn(async move { store.piece_vectors(&words).await });
+      embedding
+        .pieces
+        .spawn(async move { store.piece_vectors(&words, store.words_patience()).await });
     }
     let situation = Situation::read(&mut tx, brain_id, ask).await?;
     // An explained recall writes nothing, the index of new rows' words included. The rows it indexed are let go

@@ -397,7 +397,7 @@ impl Store {
     mut pieces: Vec<Vec<f32>>,
   ) -> Held<bool> {
     if pieces.is_empty() {
-      pieces = self.piece_vectors(&question.words).await;
+      pieces = self.piece_vectors(&question.words, self.words_patience()).await;
     }
     let vectors = pieces.concat();
     if !vectors.is_empty() {

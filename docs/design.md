@@ -760,10 +760,13 @@ A memory is also searched by its meaning, as a vector its text is embedded into,
   The count is the brain's own and never asks the engine, so it holds whatever context the engine is started
   with.
 - **A text the engine refuses does not hold the rest back.** Where the gateway refuses a batch as too large,
-  its texts are embedded one by one; a text still refused is tried again cut to half as many tokens, down to
-  64, and one refused even then is recorded as one the model does not embed, counted in the health answer and
-  passed over until the model changes, where the gateway takes a text of two letters; where it refuses that too,
-  the gateway refuses every ask, and nothing is recorded.
+  or the engine answers that its context has no room for the texts it runs together, the texts are embedded one
+  by one, on every road that embeds. A text the context has no room for may only share it with another ask, so it
+  is asked again as it is, a few times with a short pause, before it is cut. A text still not taken is tried
+  again cut to half as many tokens, down to 64. One refused even then is recorded as one the model does not
+  embed, counted in the health answer and passed over until the model changes, where the gateway takes a text of
+  two letters; where it refuses that too, the gateway refuses every ask, and nothing is recorded. One the context
+  has no room for even then fails the pass and is recorded as nothing.
 - **The gateway's answer that it does not know the model is no refusal of a text:** where it says the name the
   configuration gives is not one it holds, the brain holds that as a standing state instead of cutting the text,
   and stops asking for vectors. While the state stands every search goes by words alone and asks the gateway

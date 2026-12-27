@@ -381,6 +381,36 @@ async fn an_ask_longer_than_the_embedding_model_takes_is_checked() {
 }
 
 #[tokio::test]
+async fn an_ask_whose_embeddings_overfill_the_context_together_is_checked() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&[]).await);
+  let rules = Rules {
+    recall_floor: -1_000.0,
+    ..Rules::default()
+  };
+  let served = served(&gateway, &chat, rules).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  added(client, brain, "fact", "A car voucher, nowhere.", vec![]).await;
+  served.store.embed_backlog().await.unwrap();
+  // Room for one of the check's cut texts of 1,440 characters, and for no two of them.
+  gateway.gate.context.store(2_000, Ordering::SeqCst);
+  let ask = RecallAsk {
+    words: "car ".repeat(1_000),
+    session_key: Some("session-a".to_owned()),
+    ..RecallAsk::default()
+  };
+  client.recall(brain, &ask).await.unwrap();
+  until(|| {
+    let health = served.store.recall_health();
+    health.read + health.unread == 1
+  })
+  .await;
+
+  let tending = tended(client, brain).await;
+  assert_eq!((tending.counts.checked, tending.counts.failed), (1, 0), "{tending:?}");
+}
+
+#[tokio::test]
 async fn a_row_the_words_match_is_read_from_behind_more_than_check_nearest_nearer_rows() {
   let (gateway, chat) = (Gateway::new().await, Chat::needing(&["receipt"]).await);
   let rules = Rules {
