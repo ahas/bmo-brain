@@ -321,6 +321,37 @@ async fn a_row_the_last_reading_does_not_pick_is_not_counted_and_is_needed_no_mo
   assert_eq!(judged(&served).await, (vec![], vec![], vec![]));
 }
 
+/// A brain whose one ask needed its one row, checked by what the stand-in is made to do.
+async fn checked_by(model: impl FnOnce(&Chat)) -> Tending {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["voucher"]).await);
+  let rules = Rules {
+    recall_floor: -1_000.0,
+    ..Rules::default()
+  };
+  let served = served(&gateway, &chat, rules).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  added(client, brain, "fact", "A car voucher, nowhere.", vec![]).await;
+  asked_and_read(&served, brain).await;
+  model(&chat);
+  tended(client, brain).await
+}
+
+#[tokio::test]
+async fn a_check_whose_answers_are_cut_at_their_first_ceiling_still_ends() {
+  // Over every first ceiling of a check, and under four times each.
+  let tending = checked_by(|chat| chat.cut_under(500)).await;
+  let counts = &tending.counts;
+  assert_eq!((counts.checked, counts.needed, counts.failed), (1, 1, 0), "{tending:?}");
+}
+
+#[tokio::test]
+async fn a_check_holds_its_model_to_the_rows_it_was_asked_of() {
+  let tending = checked_by(Chat::stray).await;
+  let counts = &tending.counts;
+  assert_eq!((counts.checked, counts.needed, counts.failed), (1, 1, 0), "{tending:?}");
+}
+
 #[tokio::test]
 async fn only_as_many_rows_as_one_answer_hands_over_are_counted() {
   let (gateway, chat) = (Gateway::new().await, Chat::needing(&["Automobile"]).await);

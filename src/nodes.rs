@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::base::ClassifierConfig;
-use crate::classifier::Model;
+use crate::classifier::{Model, numbers_schema};
 use crate::store::Store;
 use crate::store::moves::{Movable, Proposal, ProposedNode, ProposedRow, ProposedSame};
 
@@ -468,7 +468,7 @@ impl Proposer<'_> {
         let notes: String = batch.iter().map(|row| format!("- {}\n", short(&row.text))).collect();
         let words = format!("Listed frames:\n{listed}\n\nNotes:\n{notes}");
         let model = &self.model;
-        async move { model.ask::<Frames>(Some(FRAMES), &words, ceiling).await }
+        async move { model.ask::<Frames>(Some(FRAMES), &words, ceiling, None).await }
       });
       let answers: Vec<_> = futures_util::stream::iter(asks).buffered(window.len()).collect().await;
       for (batch, answer) in window.iter().zip(answers) {
@@ -506,7 +506,7 @@ impl Proposer<'_> {
           standing.iter().map(|node| node.text.as_str()).collect::<Vec<_>>().join("\n"),
           chunk.join("\n")
         );
-        let answer: Settled = self.model.ask(Some(CONSOLIDATE), &words, self.ceiling()).await?;
+        let answer: Settled = self.model.ask(Some(CONSOLIDATE), &words, self.ceiling(), None).await?;
         next.extend(answer.frames);
       }
       if chunks == 1 {
@@ -547,7 +547,8 @@ impl Proposer<'_> {
     self.journal.write(lines)
   }
 
-  /// Every row not yet judged, asked twenty at a time; what an ask left unanswered is asked once more.
+  /// Every row not yet judged, asked twenty at a time; what that left unanswered is asked again five at a time,
+  /// and what is still left one at a time.
   async fn judge(
     &mut self,
     brain: i64,
@@ -579,7 +580,7 @@ impl Proposer<'_> {
       matters.add(self.store, node).await?;
     }
 
-    for pass in 0..2 {
+    for (pass, size) in [BATCH, BATCH / 4, 1].into_iter().enumerate() {
       let done: HashSet<i64> = self
         .journal
         .lines
@@ -590,11 +591,12 @@ impl Proposer<'_> {
         })
         .collect();
       let left: Vec<&Movable> = rows.iter().filter(|row| !done.contains(&row.id)).collect();
-      if pass == 1 && !left.is_empty() {
+      if pass > 0 && !left.is_empty() {
         eprintln!("brain {brain}: {} rows asked again", left.len());
       }
-      // A second asking is of smaller batches, so one row that breaks an answer takes few with it.
-      let batches: Vec<&[&Movable]> = left.chunks(if pass == 0 { BATCH } else { BATCH / 4 }).collect();
+      // A later asking is of smaller batches, and the last of one row, so a row that breaks an answer takes none
+      // with it.
+      let batches: Vec<&[&Movable]> = left.chunks(size).collect();
       let mut judged = 0;
       let ceiling = self.ceiling();
       for window in batches.chunks(self.concurrency()) {
@@ -603,7 +605,7 @@ impl Proposer<'_> {
         let answers: Vec<_> = futures_util::stream::iter(asks.iter().map(|(words, _)| {
           let model = &self.model;
           let system = &system;
-          async move { model.ask::<Answered>(Some(system), words, ceiling).await }
+          async move { model.ask::<Answered>(Some(system), words, ceiling, None).await }
         }))
         .buffered(window.len())
         .collect()
@@ -770,7 +772,8 @@ impl Proposer<'_> {
         format!("{}\n", json!({ "id": row.id, "note": note }))
       })
       .collect();
-    match self.model.ask::<Wishing>(Some(WISH), &words, self.ceiling()).await {
+    let schema = numbers_schema(&["standing"], asked.iter().map(|row| row.id), asked.len());
+    match self.model.ask::<Wishing>(Some(WISH), &words, self.ceiling(), Some(&schema)).await {
       Ok(came) => came
         .standing
         .iter()
@@ -827,7 +830,8 @@ impl Proposer<'_> {
           .map(|(at, (a, b))| format!("{at}\nA: {}\nB: {}\n", short(&a.text), short(&b.text)))
           .collect();
         let model = &self.model;
-        async move { model.ask::<Alike>(Some(SAME), &words, ceiling).await }
+        let schema = numbers_schema(&["same"], (0..).take(batch.len()), batch.len());
+        async move { model.ask::<Alike>(Some(SAME), &words, ceiling, Some(&schema)).await }
       });
       let answers: Vec<_> = futures_util::stream::iter(asks).buffered(window.len()).collect().await;
       for (batch, answer) in window.iter().zip(answers) {

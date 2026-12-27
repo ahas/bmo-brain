@@ -17,6 +17,9 @@ pub(crate) struct Model {
   pub(crate) config: ClassifierConfig,
 }
 
+/// How many times its ceiling a cut answer is given when it is asked once more.
+const WIDER: i64 = 4;
+
 /// An answer's JSON, out of a code fence where it stands in one.
 fn unfenced(content: &str) -> &str {
   let content = content.trim();
@@ -37,37 +40,54 @@ impl Model {
     Ok(Self { http, config })
   }
 
-  /// One ask of the words, under the system message where one is given, the answer at most `ceiling` tokens.
+  /// One ask of the words, under the system message where one is given, the answer held to `schema` where one is
+  /// given and to any JSON object otherwise. The answer is at most `ceiling` tokens; one cut there is asked once
+  /// more with four times the room.
   pub(crate) async fn ask<T: DeserializeOwned>(
     &self,
     system: Option<&str>,
     words: &str,
     ceiling: i64,
+    schema: Option<&Value>,
   ) -> Result<T, String> {
     let config = &self.config;
     let address = gateway::address(&config.address, "/v1/chat/completions");
     let system = system.map(|content| json!({ "role": "system", "content": content }));
     let messages: Vec<Value> =
       system.into_iter().chain([json!({ "role": "user", "content": words })]).collect();
-    let ask = json!({
-      "model": config.model,
-      "messages": messages,
-      "max_tokens": ceiling,
-      "temperature": 0,
-      "response_format": { "type": "json_object" },
-      "chat_template_kwargs": { "enable_thinking": false },
-    });
-    let answer =
-      gateway::post(&self.http, &address, config.unit_key.as_deref(), &config.key_file, None, &ask).await?;
-    let status = answer.status();
-    if !status.is_success() {
-      let said = answer.text().await.unwrap_or_default();
-      return Err(gateway::refusal(&address, status, gateway::sentence(&said).as_deref()));
+    let format = match schema {
+      Some(schema) => json!({
+        "type": "json_schema",
+        "json_schema": { "name": "answer", "strict": true, "schema": schema },
+      }),
+      None => json!({ "type": "json_object" }),
+    };
+    let mut body = Value::Null;
+    for ceiling in [ceiling, ceiling.saturating_mul(WIDER)] {
+      let ask = json!({
+        "model": config.model,
+        "messages": messages,
+        "max_tokens": ceiling,
+        "temperature": 0,
+        "response_format": format,
+        "chat_template_kwargs": { "enable_thinking": false },
+      });
+      let answer =
+        gateway::post(&self.http, &address, config.unit_key.as_deref(), &config.key_file, None, &ask)
+          .await?;
+      let status = answer.status();
+      if !status.is_success() {
+        let said = answer.text().await.unwrap_or_default();
+        return Err(gateway::refusal(&address, status, gateway::sentence(&said).as_deref()));
+      }
+      body = answer
+        .json()
+        .await
+        .map_err(|why| format!("{address}: the answer does not read: {why}"))?;
+      if body["choices"][0]["finish_reason"] != "length" {
+        break;
+      }
     }
-    let body: Value = answer
-      .json()
-      .await
-      .map_err(|why| format!("{address}: the answer does not read: {why}"))?;
     if body["choices"][0]["finish_reason"] == "length" {
       return Err("the answer was cut at its ceiling".to_owned());
     }
@@ -79,6 +99,20 @@ impl Model {
       .and_then(serde_json::from_value)
       .map_err(|why| format!("the answer is not the JSON asked: {why}"))
   }
+}
+
+/// The schema of an answer holding under each of these fields a list of at most `most` of the `allowed` numbers,
+/// which leaves a model no place to write anything else.
+pub(crate) fn numbers_schema(
+  fields: &[&str],
+  allowed: impl IntoIterator<Item = i64>,
+  most: usize,
+) -> Value {
+  let allowed: Vec<i64> = allowed.into_iter().collect();
+  let list = json!({ "type": "array", "items": { "type": "integer", "enum": allowed }, "maxItems": most });
+  let properties: serde_json::Map<String, Value> =
+    fields.iter().map(|field| ((*field).to_owned(), list.clone())).collect();
+  json!({ "type": "object", "properties": properties, "required": fields, "additionalProperties": false })
 }
 
 /// The numbers a listed answer names, of items numbered below `count`, each given as a number or its digits.

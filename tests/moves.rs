@@ -65,9 +65,11 @@ async fn classifier(folder: &Path) -> (ClassifierConfig, tokio::task::JoinHandle
       } else {
         tied(words)
       };
+      // An answer over a row saying "endless" runs past any ceiling.
+      let finish = if words.contains("endless") { "length" } else { "stop" };
       // One answer writes a field twice, as a model now and then does.
       let content = said.to_string().replace(r#""phrasings":["#, r#""phrasings":[],"phrasings":["#);
-      Json(json!({ "choices": [{ "message": { "content": content } }] }))
+      Json(json!({ "choices": [{ "message": { "content": content }, "finish_reason": finish }] }))
     }),
   );
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -223,6 +225,37 @@ async fn a_proposal_drops_what_was_not_offered_and_an_applied_run_is_undone_whol
   };
   assert!(client.memories(brain, &nodes).await.unwrap().items.is_empty());
   assert!(served.store.apply_moves(&name, &proposal).await.is_err());
+  gateway.abort();
+}
+
+#[tokio::test]
+async fn a_row_whose_answer_is_always_cut_is_the_only_one_left_untied() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  added(client, brain, "situation", "Ask the colour before painting.", vec![]).await;
+  let endless = added(client, brain, "fact", "An endless note on the fence.", vec![]).await;
+  let mut others = Vec::new();
+  for place in ["shed", "gate", "path", "wall", "roof"] {
+    let text = format!("The {place} paint is kept dry.");
+    others.push(added(client, brain, "fact", &text, vec![]).await);
+  }
+
+  let folder = folder("cut");
+  let (config, gateway) = classifier(&folder).await;
+  let out = folder.join("proposal.jsonl");
+  let run = Run {
+    brains: vec![brain],
+    limit: None,
+    own: vec![],
+  };
+  let came = propose(&served.store, &config, &run, &out).await.unwrap();
+  assert_eq!(came.unanswered, 1, "{:?}", came.failures);
+  let (_, proposal) = read_proposal(&out).unwrap();
+  let tied: Vec<i64> = proposal.rows.iter().map(|row| row.memory).collect();
+  assert!(!tied.contains(&endless), "{tied:?}");
+  assert!(others.iter().all(|id| tied.contains(id)), "{tied:?}");
+  assert_eq!(tied.len(), 6);
   gateway.abort();
 }
 

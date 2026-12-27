@@ -18,7 +18,7 @@ use super::sheets::sheet_names;
 use super::versions::{MEMORY_COLUMNS, MemoryRow};
 use super::{Held, Store, now};
 use crate::base::ClassifierConfig;
-use crate::classifier::Model;
+use crate::classifier::{Model, numbers_schema};
 
 /// The answer's ceiling, over what the numbers of one question's rows take.
 const ANSWER_TOKENS: i64 = 100;
@@ -205,6 +205,11 @@ pub(super) fn prompt(head: &str, name: &str, rows: &[&Candidate], most_chars: us
 
 /// How a question over listed rows is answered.
 pub(super) const ANSWER_FORM: &str = "Answer with JSON alone: {\"needed\":[numbers]}";
+
+/// What holds the answer over `rows` listed rows to at most `most` of their numbers.
+pub(super) fn picks_schema(rows: usize, most: usize) -> Value {
+  numbers_schema(&["needed"], (1..).take(rows), most)
+}
 
 /// The rows of a question as it lists them, numbered from one.
 pub(super) fn listed(rows: &[&Candidate], most_chars: usize) -> String {
@@ -537,6 +542,7 @@ impl Store {
     let asked = (0..count).map(|first| {
       let rows: Vec<&Candidate> = question.candidates.iter().skip(first).step_by(count).collect();
       let words = prompt(&head, &name, &rows, most_chars);
+      let schema = picks_schema(rows.len(), rows.len());
       async move {
         let mut failure = "no answer in time".to_owned();
         let tries = async {
@@ -544,7 +550,7 @@ impl Store {
             if tried > 0 {
               tokio::time::sleep(retry).await;
             }
-            match model.ask::<Picked>(None, &words, ANSWER_TOKENS).await {
+            match model.ask::<Picked>(None, &words, ANSWER_TOKENS, Some(&schema)).await {
               Ok(picked) => return Some(picked),
               Err(why) => failure = why,
             }

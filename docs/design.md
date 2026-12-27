@@ -121,6 +121,8 @@ The administrator's `nodes` command ties the memories that stand to nodes, never
   untied instructions, then each untied memory's situations, matters, ending situations and people, the type of an
   older situation row, and which close pairs say the same. A line naming what was not offered is dropped, and a
   run cut off goes on from the file. A proposal holds memories' own words' fingerprints and new nodes' words.
+- **Rows are asked in three passes:** twenty at a time, what that leaves unanswered five at a time, and what is
+  still left one at a time, so a row whose answer fails leaves only itself untied, to be asked by a later run.
 - **A person is offered only where the words name them:** a name's letters inside another word, a path or an
   address name nobody, while a Korean honorific or particle may follow a name.
 - **The agent itself is never offered:** in an agent's brain the person named as the brain or its agent key, and
@@ -474,6 +476,9 @@ the configured chat model, so a service naming none, or no embedding model, refu
   needed, and kept as verified; every other row the readings judged is needed no more. The ask is then asked
   again: a needed row it had not been handed that now stands among the rows a reading would judge while another
   ask waits, chosen as a reading chooses them, is mended, and one that does not is unreached.
+- **An answer of numbers is held to a schema.** Every question answered by numbers alone, of rows, pairs or ids,
+  carries the JSON schema of its answer: the numbers it may name and how many, and no other field. An answer of
+  any kind cut at its ceiling is asked once more with four times the room, and fails only where cut again.
 - **One run is one run of moves:** its ties and merges are recorded as `tending-<id>` and are undone together.
 
 ## Use

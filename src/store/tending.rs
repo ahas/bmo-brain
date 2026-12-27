@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::brains::brain_of;
 use super::moves::Movable;
-use super::readings::{ANSWER_FORM, Candidate, Question, head, listed, prompt};
+use super::readings::{ANSWER_FORM, Candidate, Question, head, listed, picks_schema, prompt};
 use super::vectors::{EMBEDDING_PATIENCE, dot, query_text, unit};
 use super::{Fault, Held, Store, now};
 use crate::base::ClassifierConfig;
@@ -681,8 +681,10 @@ impl Store {
       for rows in reading {
         let words = prompt(&head, &name, &rows, most_chars);
         let model = &model;
+        let schema = picks_schema(rows.len(), rows.len());
         asks.push(async move {
-          model.ask::<Picked>(None, &words, ANSWER_TOKENS).await.map(|picked| (rows, picked))
+          let picked = model.ask::<Picked>(None, &words, ANSWER_TOKENS, Some(&schema)).await;
+          picked.map(|picked| (rows, picked))
         });
       }
       let mut answered = futures_util::stream::iter(asks).buffer_unordered(config.concurrency.max(1));
@@ -733,7 +735,8 @@ impl Store {
          count, the most useful first, at most {most}; often none does.\n{}\n{ANSWER_FORM}",
         listed(rows, most_chars)
       );
-      let picked = model.ask::<Picked>(None, &words, ceiling).await?;
+      let schema = picks_schema(rows.len(), most.min(rows.len()));
+      let picked = model.ask::<Picked>(None, &words, ceiling, Some(&schema)).await?;
       // The rows of a question are numbered from one, and the answer's order says which count.
       let named = picked.needed.iter().map(|one| {
         let at = number(one, rows.len() + 1)?.checked_sub(1)?;

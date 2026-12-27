@@ -11,7 +11,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::classifier::{Model, numbers};
+use crate::classifier::{Model, numbers, numbers_schema};
 use crate::nodes::{gathered, ties_for};
 use crate::store::moves::{Applied, Movable, ProposedSame};
 use crate::store::tending::{Close, Run};
@@ -212,7 +212,10 @@ async fn merge(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
         .map(|(at, pair)| format!("{at}\nA: {}\nB: {}\n", pair.shown.0, pair.shown.1))
         .collect();
       let model = &model;
-      asks.push(async move { (batch, model.ask::<Sorted>(Some(SAME), &words, ANSWER_TOKENS).await) });
+      let schema = numbers_schema(&["same", "open"], (0..).take(batch.len()), batch.len());
+      asks.push(async move {
+        (batch, model.ask::<Sorted>(Some(SAME), &words, ANSWER_TOKENS, Some(&schema)).await)
+      });
     }
     let mut answered = futures_util::stream::iter(asks).buffer_unordered(classifier.concurrency.max(1));
     let mut same: Vec<&Close> = Vec::new();

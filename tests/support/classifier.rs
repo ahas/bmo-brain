@@ -3,7 +3,7 @@
 //! question holding a word.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
@@ -20,6 +20,10 @@ struct Gate {
   needed: Arc<Mutex<Vec<&'static str>>>,
   picked: Arc<Mutex<Option<Vec<&'static str>>>>,
   refused: Arc<Mutex<Option<&'static str>>>,
+  /// The ceiling under which an answer comes cut.
+  room: Arc<AtomicI64>,
+  /// Whether it names a row it was not asked of, where the ask's schema lets it.
+  straying: Arc<AtomicBool>,
   open: watch::Sender<bool>,
   asked: Arc<AtomicUsize>,
 }
@@ -34,7 +38,7 @@ async fn chat(State(gate): State<Gate>, Json(ask): Json<Value>) -> (StatusCode, 
   if gate.refused.lock().unwrap().is_some_and(|word| words.contains(word)) {
     return (StatusCode::BAD_REQUEST, Json(json!({ "error": "refused" })));
   }
-  let content = match system {
+  let mut said = match system {
     Some(system) if system.contains("Sort every pair") && words.contains("garbled") => json!({}),
     Some(system) if system.contains("Sort every pair") => sorted(words),
     Some(system)
@@ -55,12 +59,33 @@ async fn chat(State(gate): State<Gate>, Json(ask): Json<Value>) -> (StatusCode, 
         None => json!({ "needed": holding(words, &needed) }),
       }
     }
+  };
+  if gate.straying.load(Ordering::SeqCst)
+    && let Some(needed) = said["needed"].as_array_mut()
+  {
+    needed.push(json!(99));
   }
-  .to_string();
+  held_to(&mut said, &ask["response_format"]["json_schema"]["schema"]);
+  let cut = ask["max_tokens"].as_i64().unwrap_or_default() < gate.room.load(Ordering::SeqCst);
+  let finish = if cut { "length" } else { "stop" };
   (
     StatusCode::OK,
-    Json(json!({ "choices": [{ "message": { "content": content }, "finish_reason": "stop" }] })),
+    Json(json!({ "choices": [{ "message": { "content": said.to_string() }, "finish_reason": finish }] })),
   )
+}
+
+/// The answer as a model held to the ask's schema writes it: each listed field's numbers among those it allows,
+/// and no more than it takes. An ask with no schema leaves the answer as it is.
+fn held_to(said: &mut Value, schema: &Value) {
+  let Some(fields) = schema["properties"].as_object() else {
+    return;
+  };
+  for (field, list) in fields {
+    if let (Some(numbers), Some(allowed)) = (said[field].as_array_mut(), list["items"]["enum"].as_array()) {
+      numbers.retain(|number| allowed.contains(number));
+      numbers.truncate(list["maxItems"].as_u64().unwrap_or_default() as usize);
+    }
+  }
 }
 
 /// The numbers of the listed rows holding one of these words.
@@ -136,6 +161,8 @@ impl Chat {
       needed: Arc::new(Mutex::new(needed.to_vec())),
       picked: Arc::default(),
       refused: Arc::default(),
+      room: Arc::default(),
+      straying: Arc::default(),
       open: watch::Sender::new(true),
       asked: Arc::default(),
     };
@@ -168,6 +195,16 @@ impl Chat {
   /// The last reading of a check answered with the rows holding these words, in the words' order.
   pub fn picking(&self, words: &[&'static str]) {
     *self.gate.picked.lock().unwrap() = Some(words.to_vec());
+  }
+
+  /// Every answer to an ask of fewer tokens than this comes cut.
+  pub fn cut_under(&self, tokens: i64) {
+    self.gate.room.store(tokens, Ordering::SeqCst);
+  }
+
+  /// A row it was not asked of named beside the picks, wherever the ask's schema does not keep it out.
+  pub fn stray(&self) {
+    self.gate.straying.store(true, Ordering::SeqCst);
   }
 
   /// No question answered until `release`.
