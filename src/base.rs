@@ -53,6 +53,12 @@ pub struct ClassifierConfig {
   /// How many asks stand at once.
   #[serde(default = "default_concurrency")]
   pub concurrency: usize,
+  /// How long no reading asks the model after the first answer that the gateway does not know it.
+  #[serde(default = "crate::store::vectors::default_unknown_model_pause_ms")]
+  pub unknown_model_pause_ms: u64,
+  /// The most that pause grows to.
+  #[serde(default = "crate::store::vectors::default_unknown_model_pause_most_ms")]
+  pub unknown_model_pause_most_ms: u64,
 }
 
 fn default_max_tokens() -> i64 {

@@ -87,6 +87,8 @@ async fn classifier(folder: &Path) -> (ClassifierConfig, tokio::task::JoinHandle
     model: "model-a".to_owned(),
     max_tokens: 400,
     concurrency: 2,
+    unknown_model_pause_ms: 60_000,
+    unknown_model_pause_most_ms: 3_600_000,
   };
   (config, serving)
 }

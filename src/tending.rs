@@ -225,7 +225,7 @@ async fn merge(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
         Ok(sorted) => sorted,
         Err(why) => {
           settled = false;
-          failed(run, why);
+          failed(run, why.into());
           continue;
         }
       };

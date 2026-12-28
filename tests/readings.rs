@@ -289,6 +289,50 @@ async fn a_verified_row_takes_the_reading_place_of_one_that_scores_above_it() {
   assert_eq!(needed, [barn]);
 }
 
+#[tokio::test]
+async fn a_model_the_gateway_does_not_know_is_not_asked_again_until_its_pause_is_over() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let served = served(&gateway, &chat, 10).await;
+  let brain = brain_of(&served.client).await;
+  let shed = added(&served, brain, "fact", "The car is in the shed.").await;
+  chat.unknown_model(true);
+
+  recalled(&served.client, brain, &turn("a", "one car")).await;
+  readings_ended(&served, 1).await;
+  recalled(&served.client, brain, &turn("b", "two cars")).await;
+  readings_ended(&served, 2).await;
+  assert_eq!((chat.asked(), readings(&served)), (1, (0, 2)));
+
+  chat.unknown_model(false);
+  later(61).await;
+  recalled(&served.client, brain, &turn("c", "red car")).await;
+  readings_ended(&served, 3).await;
+
+  assert_eq!((chat.asked(), readings(&served)), (2, (1, 2)));
+  assert_eq!(picked(&recalled(&served.client, brain, &turn("c", "old car")).await), [shed]);
+}
+
+#[tokio::test]
+async fn one_question_alone_looks_for_an_unknown_model_and_each_look_doubles_the_pause() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let served = served(&gateway, &chat, 1).await;
+  let brain = brain_of(&served.client).await;
+  for text in ["The car is in the shed.", "The car is red.", "The car is old."] {
+    added(&served, brain, "fact", text).await;
+  }
+  chat.unknown_model(true);
+  // The seconds passed before an ask, and the questions that have arrived once it is done with: all three of the
+  // first, then one look past the first pause, none past as long again, and one past the doubled pause.
+  let asks = [(0, "one car", 3), (61, "two cars", 4), (60, "red car", 4), (61, "old car", 5)];
+
+  for (at, (seconds, words, asked)) in (1..).zip(asks) {
+    later(seconds).await;
+    recalled(&served.client, brain, &turn(words, words)).await;
+    readings_ended(&served, at).await;
+    assert_eq!(chat.asked(), asked, "{words}");
+  }
+}
+
 /// How many asks each reading came to: read, and given up.
 fn readings(served: &Served) -> (i64, i64) {
   let health = served.store.recall_health();

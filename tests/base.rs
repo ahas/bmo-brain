@@ -82,6 +82,8 @@ async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, Asked, tokio
     model: "model-a".to_owned(),
     max_tokens: 40,
     concurrency: 2,
+    unknown_model_pause_ms: 60_000,
+    unknown_model_pause_most_ms: 3_600_000,
   };
   (config, asked, serving)
 }

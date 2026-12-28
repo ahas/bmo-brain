@@ -9,6 +9,35 @@ use serde_json::{Value, json};
 
 use crate::base::ClassifierConfig;
 use crate::gateway;
+use crate::store::vectors::says_the_model_is_unknown;
+
+/// Why an ask came to no answer.
+#[derive(Debug)]
+pub(crate) enum AskFault {
+  /// The gateway answered that it does not know the model the ask names.
+  UnknownModel(String),
+  Failed(String),
+}
+
+impl std::fmt::Display for AskFault {
+  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::UnknownModel(why) | Self::Failed(why) => out.write_str(why),
+    }
+  }
+}
+
+impl From<String> for AskFault {
+  fn from(why: String) -> Self {
+    Self::Failed(why)
+  }
+}
+
+impl From<AskFault> for String {
+  fn from(fault: AskFault) -> Self {
+    fault.to_string()
+  }
+}
 
 /// The model and the client that asks it.
 #[derive(Debug)]
@@ -49,7 +78,7 @@ impl Model {
     words: &str,
     ceiling: i64,
     schema: Option<&Value>,
-  ) -> Result<T, String> {
+  ) -> Result<T, AskFault> {
     let config = &self.config;
     let address = gateway::address(&config.address, "/v1/chat/completions");
     let system = system.map(|content| json!({ "role": "system", "content": content }));
@@ -78,7 +107,13 @@ impl Model {
       let status = answer.status();
       if !status.is_success() {
         let said = answer.text().await.unwrap_or_default();
-        return Err(gateway::refusal(&address, status, gateway::sentence(&said).as_deref()));
+        let said = gateway::sentence(&said);
+        let why = gateway::refusal(&address, status, said.as_deref());
+        return Err(if status.as_u16() == 400 && said.as_deref().is_some_and(says_the_model_is_unknown) {
+          AskFault::UnknownModel(why)
+        } else {
+          AskFault::Failed(why)
+        });
       }
       body = answer
         .json()
@@ -89,7 +124,7 @@ impl Model {
       }
     }
     if body["choices"][0]["finish_reason"] == "length" {
-      return Err("the answer was cut at its ceiling".to_owned());
+      return Err(AskFault::Failed("the answer was cut at its ceiling".to_owned()));
     }
     let content = body["choices"][0]["message"]["content"]
       .as_str()
@@ -97,7 +132,7 @@ impl Model {
     // Read as a value first, where a field a model wrote twice keeps its last instead of failing the answer.
     serde_json::from_str::<Value>(unfenced(content))
       .and_then(serde_json::from_value)
-      .map_err(|why| format!("the answer is not the JSON asked: {why}"))
+      .map_err(|why| AskFault::Failed(format!("the answer is not the JSON asked: {why}")))
   }
 }
 

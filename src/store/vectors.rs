@@ -127,11 +127,11 @@ fn default_retry_pause_ms() -> u64 {
   u64::try_from(RETRY_PAUSE.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn default_unknown_model_pause_ms() -> u64 {
+pub(crate) fn default_unknown_model_pause_ms() -> u64 {
   u64::try_from(UNKNOWN_MODEL_PAUSE.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn default_unknown_model_pause_most_ms() -> u64 {
+pub(crate) fn default_unknown_model_pause_most_ms() -> u64 {
   u64::try_from(UNKNOWN_MODEL_PAUSE_MOST.as_millis()).unwrap_or(u64::MAX)
 }
 

@@ -580,6 +580,11 @@ The brain answers a block and a list of what it chose.
   failure, `read_retry_ms` later, and each is waited for `read_wait_ms` at most; the rows of one that did not
   answer are neither needed nor passed over. An ask of the same words, subjects and `only` whose questions all
   answered within `read_reuse_ms` gives its result instead.
+- **A model the gateway does not know rests the reading.** Such an answer is not asked again, and for
+  `unknown_model_pause_ms` no question is sent. After a pause one question alone looks for the model; finding it
+  still unknown doubles the pause, up to `unknown_model_pause_most_ms`. Any answer ends the state, so the
+  reading that held the look may be partial and the next one is whole. The journal says once that the state
+  began and once that it ended.
 - **At most `reads_at_once` asks are read at once and the rest wait in line,** the newest read first. Past
   `reads_waiting` the oldest is given up, and one found to have waited over `read_keep_ms` is given up when its
   turn comes. The line is held in the process, so a restart loses it.

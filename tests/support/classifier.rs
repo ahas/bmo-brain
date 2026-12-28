@@ -20,6 +20,8 @@ struct Gate {
   needed: Arc<Mutex<Vec<&'static str>>>,
   picked: Arc<Mutex<Option<Vec<&'static str>>>>,
   refused: Arc<Mutex<Option<&'static str>>>,
+  /// Whether the model named is out of the stand-in's table.
+  unknown: Arc<AtomicBool>,
   /// The ceiling under which an answer comes cut.
   room: Arc<AtomicI64>,
   /// Whether it names a row it was not asked of, where the ask's schema lets it.
@@ -35,6 +37,10 @@ async fn chat(State(gate): State<Gate>, Json(ask): Json<Value>) -> (StatusCode, 
   let system = (ask["messages"][0]["role"] == "system")
     .then(|| ask["messages"][0]["content"].as_str().unwrap_or_default());
   let words = ask["messages"][usize::from(system.is_some())]["content"].as_str().unwrap_or_default();
+  if gate.unknown.load(Ordering::SeqCst) {
+    let said = format!("Invalid model name passed in model={}", ask["model"].as_str().unwrap_or_default());
+    return (StatusCode::BAD_REQUEST, Json(json!({ "error": { "message": said } })));
+  }
   if gate.refused.lock().unwrap().is_some_and(|word| words.contains(word)) {
     return (StatusCode::BAD_REQUEST, Json(json!({ "error": "refused" })));
   }
@@ -161,6 +167,7 @@ impl Chat {
       needed: Arc::new(Mutex::new(needed.to_vec())),
       picked: Arc::default(),
       refused: Arc::default(),
+      unknown: Arc::default(),
       room: Arc::default(),
       straying: Arc::default(),
       open: watch::Sender::new(true),
@@ -189,6 +196,8 @@ impl Chat {
       model: "classifier".to_owned(),
       max_tokens: 400,
       concurrency: 4,
+      unknown_model_pause_ms: 60_000,
+      unknown_model_pause_most_ms: 3_600_000,
     }
   }
 
@@ -219,6 +228,11 @@ impl Chat {
   /// Every question holding this word refused.
   pub fn refuse(&self, word: &'static str) {
     *self.gate.refused.lock().unwrap() = Some(word);
+  }
+
+  /// Whether every question is answered as one naming a model the gateway does not hold.
+  pub fn unknown_model(&self, unknown: bool) {
+    self.gate.unknown.store(unknown, Ordering::SeqCst);
   }
 
   /// How many questions arrived.
