@@ -15,10 +15,20 @@ const UNSHARED: &str = "'persona', 'lore', 'episode', 'reflection', 'promise', '
 pub(crate) const TAIL: &str = "::text AS key) AS room))";
 
 /// The condition up to that placeholder, over a query of `memories`: a live row of a shared type no holder left,
-/// naming no room but the one asked, by a `room` subject or by a label that holds a room's number.
+/// naming no room but the one asked.
 pub(crate) fn head() -> String {
   format!(
-    "(status = 'active' AND NOT node AND held_by IS NULL AND type NOT IN ({UNSHARED}) AND (SELECT \
+    "(status = 'active' AND NOT node AND held_by IS NULL AND type NOT IN ({UNSHARED}) AND {ROOMS_HEAD}"
+  )
+}
+
+/// Whether a row of `memories` names no room but the one at `placeholder`, by a `room` subject or by a label that
+/// holds a room's number; an empty key is no room.
+pub(crate) fn no_other_room(placeholder: &str) -> String {
+  format!("{ROOMS_HEAD}{placeholder}::text AS key) AS room)")
+}
+
+const ROOMS_HEAD: &str = "(SELECT \
      NOT EXISTS (SELECT 1 FROM memory_subjects ms JOIN subjects s ON s.id = ms.subject_id \
        WHERE ms.memory_id = memories.id AND s.type = 'room' AND s.key <> room.key) \
      AND (NOT memories.labels ? 'room' OR memories.labels->>'room' = room.key) \
@@ -27,9 +37,7 @@ pub(crate) fn head() -> String {
        OR starts_with(memories.labels->>'path', 'rooms/' || room.key || '/')) \
      AND (strpos(COALESCE(memories.labels->>'scope', ''), '[chat:') = 0 \
        OR memories.labels->>'scope' = '[chat:' || room.key || ']') \
-     FROM (SELECT "
-  )
-}
+     FROM (SELECT ";
 
 /// The whole condition with the room's key at `placeholder`; an empty key is no room.
 pub(crate) fn condition(placeholder: &str) -> String {

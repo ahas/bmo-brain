@@ -1,7 +1,10 @@
 //! The base and its candidates (docs/design.md, 「The base」 and 「Raising a memory to the base」;
-//! docs/boundary-api.md, 「Raising candidates」 and 「Declaring the chain's kinds」): a source brain sifted by its
-//! subjects, each memory left judged by a stand-in classifier, the candidates written as pending rows of the base
-//! once and only once, a dry run writing nothing, and the chain's kinds as the deployment declares them.
+//! docs/boundary-api.md, 「Raising candidates」 and 「Declaring the chain's kinds」): a source brain sifted, each
+//! memory left judged by a stand-in classifier, the candidates written as pending rows of the base once and only
+//! once with the words they were judged with, a dry run writing nothing, and the chain's kinds as the deployment
+//! declares them.
+
+use std::sync::{Arc, Mutex};
 
 use crate::support;
 
@@ -11,7 +14,9 @@ use bmo_brain::base::{ClassifierConfig, Judgement, Run, raise, read_answer};
 use bmo_brain::chain::{GLOBAL, ORGANISATION, declaration};
 use bmo_brain::store::base::{BASE_KEY, PassOver};
 use bmo_brain_client::{
-  BrainKind, BrainsQuery, MemoriesQuery, MemoryStatus, NewBrain, NewMemory, SubjectKey,
+  BrainClient, BrainKind, BrainsQuery, Declaration, DeclaredMemory, Labels, MemoriesQuery, Memory,
+  MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion, NewBrain, NewMemory, NewNode, NodeLinking,
+  Relation, Standing, SubjectKey,
 };
 use serde_json::{Value, json};
 use support::{Served, subject};
@@ -26,12 +31,18 @@ fn tip(kind: &str, text: &str, subjects: Vec<SubjectKey>) -> NewMemory {
   }
 }
 
-/// A classifier standing in for the gateway: yes where the memory's words hold "anyone", no otherwise. It takes
-/// the gateway's key alone, so the brain's own is refused and the file's asked under after it.
-async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, tokio::task::JoinHandle<()>) {
+/// The words each ask carried, in the order the stand-in heard them.
+type Asked = Arc<Mutex<Vec<String>>>;
+
+/// A classifier standing in for the gateway: no where the words name the made-up company, neither where they say
+/// "unsure", else yes where they hold "anyone" and no otherwise. It takes the gateway's key alone, so the
+/// brain's own is refused and the file's asked under after it.
+async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, Asked, tokio::task::JoinHandle<()>) {
+  let asked = Asked::default();
+  let heard = asked.clone();
   let app = axum::Router::new().route(
     "/v1/chat/completions",
-    post(|headers: axum::http::HeaderMap, Json(ask): Json<Value>| async move {
+    post(move |headers: axum::http::HeaderMap, Json(ask): Json<Value>| async move {
       if headers.get("authorization").and_then(|value| value.to_str().ok())
         != Some("Bearer the-gateway-key")
       {
@@ -39,7 +50,16 @@ async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, tokio::task:
       }
 
       let words = ask["messages"][1]["content"].as_str().unwrap_or("").to_owned();
-      let said = if words.contains("anyone") { "Yes, it holds for anyone." } else { "No. It is bound." };
+      let said = if words.contains("Acme Widgets") {
+        "No. It names a company."
+      } else if words.contains("unsure") {
+        "Perhaps."
+      } else if words.contains("anyone") {
+        "Yes, it holds for anyone."
+      } else {
+        "No. It is bound."
+      };
+      heard.lock().unwrap().push(words);
       Ok(Json(json!({ "choices": [{ "message": { "content": said } }] })))
     }),
   );
@@ -59,7 +79,264 @@ async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, tokio::task:
     max_tokens: 40,
     concurrency: 2,
   };
-  (config, serving)
+  (config, asked, serving)
+}
+
+/// A stand-in classifier and the folder its key stands in, both gone with the guard.
+struct Judge {
+  config: ClassifierConfig,
+  asked: Asked,
+  folder: std::path::PathBuf,
+  serving: tokio::task::JoinHandle<()>,
+}
+
+impl Judge {
+  async fn new(name: &str) -> Judge {
+    let folder = std::env::temp_dir().join(format!("bmo-brain-base-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (config, asked, serving) = classifier(&folder).await;
+    Judge {
+      config,
+      asked,
+      folder,
+      serving,
+    }
+  }
+}
+
+impl Drop for Judge {
+  fn drop(&mut self) {
+    self.serving.abort();
+    let _ = std::fs::remove_dir_all(&self.folder);
+  }
+}
+
+async fn agent_brain(client: &BrainClient, agent: &str) -> i64 {
+  let brain = NewBrain {
+    account_key: "account-a".to_owned(),
+    agent_key: agent.to_owned(),
+    ..NewBrain::default()
+  };
+  client.brain_add(&brain).await.unwrap().id
+}
+
+fn all_of(from: i64) -> Run {
+  Run {
+    from,
+    pass_over: PassOver::default(),
+    limit: None,
+    dry_run: false,
+  }
+}
+
+fn labelled(text: &str, label: &str, value: &str) -> NewMemory {
+  NewMemory {
+    labels: Labels::from([(label.to_owned(), value.to_owned())]),
+    ..tip("tip", text, vec![])
+  }
+}
+
+async fn moved(client: &BrainClient, brain: i64, id: i64, status: MemoryStatus, reason: Option<&str>) {
+  let body = MemoryMove {
+    status,
+    at: None,
+    actor_name: "writer-a".to_owned(),
+    reason: reason.map(str::to_owned),
+    text: None,
+    standing: Some(Standing::Head),
+  };
+  client.memory_move(brain, id, &body).await.unwrap();
+}
+
+async fn tied(client: &BrainClient, brain: i64, memory: i64, kind: &str, text: &str, relation: Relation) {
+  let node = NewNode {
+    kind: kind.to_owned(),
+    text: text.to_owned(),
+    phrasings: vec![],
+    actor_name: "writer-a".to_owned(),
+    standing: None,
+  };
+  let node = client.node_add(brain, &node).await.unwrap().id;
+  let linking = NodeLinking {
+    node_id: node,
+    relation,
+    standing: None,
+  };
+  client.node_link(brain, memory, &linking).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_is_bound_to_its_writer_or_already_answered_is_no_candidate() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let source = agent_brain(client, "agent-a").await;
+  let other = agent_brain(client, "agent-b").await;
+  let judge = Judge::new("bound").await;
+  served.store.base_made().await.unwrap();
+  served.store.base_made().await.unwrap();
+  let bases = BrainsQuery {
+    kind: Some(BrainKind::Org),
+    ..BrainsQuery::default()
+  };
+  assert_eq!(client.brains(&bases).await.unwrap().items.len(), 1);
+
+  client.memory_add(other, &tip("tip", "Said twice; anyone may.", vec![])).await.unwrap();
+  let came = raise(&served.store, Some(&judge.config), &all_of(other)).await.unwrap();
+  assert_eq!(came.written, 1);
+
+  let held = Declaration {
+    held_by: "holder-a".to_owned(),
+    memories: vec![DeclaredMemory {
+      key: "line".to_owned(),
+      kind: "tip".to_owned(),
+      text: "A holder's line; anyone may.".to_owned(),
+      ..DeclaredMemory::default()
+    }],
+    within: None,
+  };
+  client.declare(&held).await.unwrap();
+  for memory in [
+    labelled("A room by label; anyone may.", "room", "7"),
+    labelled("A chat by label; anyone may.", "chat_id", "7"),
+    labelled("A room's file; anyone may.", "path", "rooms/7/notes.md"),
+    labelled("A chat's scope; anyone may.", "scope", "[chat:7]"),
+    labelled("The owner's word; anyone may.", "source", "owner"),
+    labelled("What someone told; anyone may.", "source", "told"),
+    tip("tip", "Said twice; anyone may.", vec![]),
+  ] {
+    client.memory_add(source, &memory).await.unwrap();
+  }
+  for kind in [
+    "repository",
+    "project",
+    "item",
+    "host",
+    "machine",
+    "space",
+    "unit",
+    "org",
+    "organization",
+    "agent",
+  ] {
+    let text = format!("About one {kind}; anyone may.");
+    client.memory_add(source, &tip("tip", &text, vec![subject(kind, "a")])).await.unwrap();
+  }
+  // A merge that gives no labels keeps the person's words it was made of.
+  let told = client
+    .memory_add(source, &labelled("Told once; anyone may.", "source", "told"))
+    .await
+    .unwrap();
+  let beside = client.memory_add(source, &tip("tip", "Beside it; anyone may.", vec![])).await.unwrap();
+  let merge = MemoryMerge {
+    memory_ids: vec![told.id, beside.id],
+    kind: "tip".to_owned(),
+    text: "Both as one; anyone may.".to_owned(),
+    actor_name: "writer-a".to_owned(),
+    ..MemoryMerge::default()
+  };
+  client.memory_merge(source, &merge).await.unwrap();
+  judge.asked.lock().unwrap().clear();
+
+  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+
+  let sifted = &came.sifted;
+  assert_eq!((sifted.considered, sifted.bound, sifted.by_type, sifted.raised), (19, 8, 10, 1));
+  assert!(judge.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_memory_kept_in_its_source_is_not_raised_again_after_a_version_or_a_merge() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let source = agent_brain(client, "agent-a").await;
+  let judge = Judge::new("kept").await;
+  let kept = client.memory_add(source, &tip("tip", "Kept; anyone may.", vec![])).await.unwrap();
+  raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  let base = served.store.base_id().await.unwrap().unwrap();
+  let candidate = client.memories(base, &MemoriesQuery::default()).await.unwrap().items[0].id;
+  moved(client, base, candidate, MemoryStatus::Invalidated, Some("kept-in-source")).await;
+
+  let version = MemoryVersion {
+    text: Some("Kept and reworded; anyone may.".to_owned()),
+    actor_name: "writer-a".to_owned(),
+    ..MemoryVersion::default()
+  };
+  let version = client.memory_version(source, kept.id, &version).await.unwrap();
+  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  assert_eq!((came.sifted.raised, came.written), (1, 0));
+
+  let other = client.memory_add(source, &tip("fact", "A fact beside it.", vec![])).await.unwrap();
+  let merge = MemoryMerge {
+    memory_ids: vec![version.id, other.id],
+    kind: "tip".to_owned(),
+    text: "Kept and merged; anyone may.".to_owned(),
+    actor_name: "writer-a".to_owned(),
+    ..MemoryMerge::default()
+  };
+  client.memory_merge(source, &merge).await.unwrap();
+  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  assert_eq!((came.sifted.raised, came.written), (1, 0));
+}
+
+#[tokio::test]
+async fn a_verdict_is_kept_so_limited_runs_reach_later_memories() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let source = agent_brain(client, "agent-a").await;
+  let judge = Judge::new("verdicts").await;
+  for text in ["First, unsure.", "Second, bound.", "Third; anyone may."] {
+    client.memory_add(source, &tip("tip", text, vec![])).await.unwrap();
+  }
+  let one = Run {
+    limit: Some(1),
+    ..all_of(source)
+  };
+  let mut written = 0;
+  for _ in 0..4 {
+    written += raise(&served.store, Some(&judge.config), &one).await.unwrap().written;
+  }
+
+  let asked = judge.asked.lock().unwrap().clone();
+  let order: Vec<&str> =
+    asked.iter().map(|words| words.split("Memory: ").nth(1).unwrap_or_default()).collect();
+  assert_eq!(order, vec!["First, unsure.", "Second, bound.", "Third; anyone may.", "First, unsure."]);
+  assert_eq!(written, 1);
+}
+
+#[tokio::test]
+async fn a_candidate_is_judged_and_carried_with_the_words_that_call_it_to_mind() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let source = agent_brain(client, "agent-a").await;
+  let judge = Judge::new("ties").await;
+  let fits = client
+    .memory_add(source, &tip("tip", "Read the log first; anyone may.", vec![]))
+    .await
+    .unwrap();
+  tied(client, source, fits.id, "situation", "a suite fails", Relation::Calls).await;
+  tied(client, source, fits.id, "situation", "the suite passes again", Relation::Ends).await;
+  let named = client
+    .memory_add(source, &tip("tip", "Ask before sending; anyone may.", vec![]))
+    .await
+    .unwrap();
+  tied(client, source, named.id, "matter", "Acme Widgets invoices", Relation::Calls).await;
+
+  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+
+  assert_eq!((came.fits, came.does_not_fit, came.written), (1, 1, 1));
+  assert!(!judge.asked.lock().unwrap().iter().any(|words| words.contains("passes again")));
+  let base = served.store.base_id().await.unwrap().unwrap();
+  let candidate = came.candidates[0].1.unwrap();
+  let called = |situation: &str| MemoriesQuery {
+    situation: Some(situation.to_owned()),
+    status: Some("active".to_owned()),
+    ..MemoriesQuery::default()
+  };
+  let ids = |memories: Vec<Memory>| memories.into_iter().map(|memory| memory.id).collect::<Vec<_>>();
+  assert!(client.memories(base, &called("suite fails")).await.unwrap().items.is_empty());
+  moved(client, base, candidate, MemoryStatus::Active, None).await;
+  assert_eq!(ids(client.memories(base, &called("suite fails")).await.unwrap().items), vec![candidate]);
+  assert!(client.memories(base, &called("passes again")).await.unwrap().items.is_empty());
 }
 
 #[tokio::test]
@@ -104,7 +381,7 @@ async fn a_source_is_sifted_by_subject_judged_and_raised_as_pending_rows_of_the_
   }
   let folder = std::env::temp_dir().join(format!("bmo-brain-base-{}", std::process::id()));
   std::fs::create_dir_all(&folder).unwrap();
-  let (config, gateway) = classifier(&folder).await;
+  let (config, _, gateway) = classifier(&folder).await;
   let run = |dry_run: bool| Run {
     from: source,
     pass_over: PassOver {
@@ -114,6 +391,10 @@ async fn a_source_is_sifted_by_subject_judged_and_raised_as_pending_rows_of_the_
     limit: None,
     dry_run,
   };
+
+  // With no classifier nothing is judged.
+  let unjudged = raise(&served.store, None, &run(true)).await.unwrap();
+  assert_eq!((unjudged.judged, unjudged.unjudged), (0, 2));
 
   let dry = raise(&served.store, Some(&config), &run(true)).await.unwrap();
   let sifted = &dry.sifted;
@@ -164,9 +445,7 @@ async fn a_source_is_sifted_by_subject_judged_and_raised_as_pending_rows_of_the_
   let again = raise(&served.store, Some(&config), &run(false)).await.unwrap();
   assert_eq!((again.sifted.raised, again.written), (1, 0));
 
-  // With no classifier nothing is judged.
-  let unjudged = raise(&served.store, None, &run(true)).await.unwrap();
-  assert_eq!((unjudged.judged, unjudged.unjudged), (0, 1));
+  assert_eq!((again.sifted.refused, again.judged), (1, 0));
   gateway.abort();
   let _ = std::fs::remove_dir_all(&folder);
 }
@@ -175,7 +454,7 @@ async fn a_source_is_sifted_by_subject_judged_and_raised_as_pending_rows_of_the_
 fn an_answer_is_read_by_its_first_word() {
   assert_eq!(read_answer("Yes. It holds anywhere."), Judgement::Fits("It holds anywhere.".to_owned()));
   assert_eq!(read_answer("  no, bound to one host"), Judgement::DoesNotFit);
-  assert!(matches!(read_answer("Perhaps."), Judgement::Unjudged(_)));
+  assert!(matches!(read_answer("Perhaps."), Judgement::Unread(_)));
 }
 
 #[test]

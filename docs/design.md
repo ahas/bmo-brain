@@ -1025,6 +1025,8 @@ layers, above every company, and it is an org brain like any other, with no stor
 - **Keyed by the platform.** The base is the org brain whose `accountKey` and `agentKey` are both `platform`.
   No company or unit is keyed so, since a caller keys a company and a unit by their numbers. One base stands at
   most, as one pair of keys names at most one brain.
+- **Always there.** The service makes the base as it starts, after its migrations, where none stands; a start
+  that cannot make it fails.
 - **Read as the farthest unit.** A caller reading what stands for a member names the base first among the org
   brains, ahead of the member's farthest unit, so a nearer unit's word on a topic stands in place of the base's
   and a topic the base locks stands over every unit's (「Org brains」). Its memories with no topic are read as
@@ -1144,16 +1146,23 @@ administrator reviews each candidate and decides it.
 - **The candidates come from one source brain** the administrator names, and are its live `tip`, `check` and
   `knowledge` memories. Every other type stands apart from the start: a person, a room, a conversation, an
   episode and a persona piece are never candidates.
-- **Filtered by subject first.** A memory about a subject of type `person` or `room` is passed over, and so is
-  one about any other subject type, or any subject key beginning with a word, the command is told to pass over:
-  the caller's words for a repository, a machine or its own operation. A memory a candidate already stands for
-  in the base, under any status, is passed over too.
+- **Sifted first.** A memory is passed over where it is bound to its writer: about a subject of type `person`
+  or `room`, or of type `repository`, `project`, `item`, `host`, `machine`, `space`, `unit`, `org`,
+  `organization` or `agent`; left by a holder; a person's own word (the label `source` `owner` or `told`); or
+  naming a room by a label, the last three in the memory or in any it replaced. So is one about any other
+  subject type, or any subject key beginning with a word, the command is told to pass over.
+- **Nothing decided comes back.** A memory is passed over where the base answers it under any status: by its
+  lineage, by the lineage of a memory it replaced, or by the same words from any brain.
 - **Then judged by a model:** each memory left is asked of the chat model the configuration names (`[classifier]`)
-  whether it fits any agent of any organisation, as one question with the memory's words and its recall
-  condition, and a yes makes it a candidate. A model that does not answer leaves the memory for a later run.
-- **A candidate is a `pending` row of the base:** the memory's type, words, conditions, importance and kept
-  subjects, labelled with its source's brain, memory and lineage and the model that judged it with its reason,
-  written as the administrator's word. A pending row is never handed out.
+  whether it fits any agent of any organisation, as one question with the memory's words and the words of the
+  situations and matters that call it to mind; words that name or let one recognise a person, a conversation or
+  a company make it a no. A yes makes it a candidate. A no is kept and the memory is not asked again; an answer
+  that is neither is kept too, and the memory is asked after those never asked. A model that does not answer
+  leaves the memory as it was.
+- **A candidate is a `pending` row of the base:** the memory's type, words, importance, kept subjects and the
+  situations and matters it was judged with, each a node of the base under the node's own words, labelled with
+  its source's brain, memory and lineage and the model that judged it with its reason, written as the
+  administrator's word. A pending row is never handed out.
 - **The administrator decides each** on the console's organisation screen with its 플랫폼 전체 node chosen
   (bmo-web's `docs/web.md`, 「조직 기억」), whose server writes the decision under the console's key, or the
   brain's service token where the key is refused; the brain's own screen shows the base read-only (「The screen」). Each is one of three: raised, the candidate moved to

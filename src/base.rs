@@ -1,18 +1,18 @@
 //! The candidates of the base raised from a source brain (docs/design.md, 「Raising a memory to the base」;
-//! docs/boundary-api.md, 「Raising candidates」): the source sifted by its subjects, each memory left judged by the
+//! docs/boundary-api.md, 「Raising candidates」): the source sifted, each memory left judged by the
 //! classifier the configuration names, one chat completion each, and a candidate written as a pending row of the
 //! base unless the run is dry. It is the administrator's command; the service never runs it.
 
 use std::path::PathBuf;
 
-use bmo_brain_client::{HttpClient, Memory};
+use bmo_brain_client::{HttpClient, Memory, Relation};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::gateway;
 use crate::store::Store;
-use crate::store::base::PassOver;
+use crate::store::base::{PassOver, Verdict};
 
 /// The chat model the candidates are judged by.
 #[derive(Clone, Debug, Deserialize)]
@@ -54,7 +54,10 @@ tool, language, library, protocol or method behaves, a pitfall of one and its re
 Answer no where any of it is bound to something of the writer's own: a deployment, a repository or codebase, a \
 product or service of theirs, a machine or host, a person by name or by role, a room, a team, an organisation, a \
 worker or agent of theirs, an owner's instruction or preference, a plan, a purchase or an errand; and no where it \
-makes sense only with private context. When in doubt, answer no. Begin the answer with the one word yes or no, \
+makes sense only with private context. The situations and matters the memory is filed under are shown with it and \
+would be handed over with it: judge their words by the same standard. Answer no where the memory's words, or a \
+situation's or matter's, name or let one recognise a person, a conversation or a company; the name of a public tool \
+or library is not one. When in doubt, answer no. Begin the answer with the one word yes or no, \
 then give one short English sentence why.";
 
 /// What the classifier said of one memory.
@@ -64,8 +67,10 @@ pub enum Judgement {
   Fits(String),
   /// It does not.
   DoesNotFit,
-  /// No answer to read: the ask failed or the answer was neither yes nor no.
-  Unjudged(String),
+  /// The answer was neither yes nor no.
+  Unread(String),
+  /// The ask came to no answer.
+  Failed(String),
 }
 
 #[derive(Serialize)]
@@ -87,9 +92,13 @@ struct Ask<'a> {
   chat_template_kwargs: Kwargs,
 }
 
-/// The words a memory is asked with: its type and its text.
+/// The words a memory is asked with: its type, its text and the words of the nodes that call it to mind.
 pub fn asked(memory: &Memory) -> String {
-  format!("Type: {}\nMemory: {}", memory.kind, memory.text.trim())
+  let mut words = format!("Type: {}\nMemory: {}", memory.kind, memory.text.trim());
+  for node in memory.nodes.iter().filter(|node| node.relation == Relation::Calls) {
+    words.push_str(&format!("\nFiled under the {}: {}", node.kind, node.text.trim()));
+  }
+  words
 }
 
 /// An answer read: its first word yes or no, and the rest as the reason.
@@ -106,7 +115,7 @@ pub fn read_answer(answer: &str) -> Judgement {
   match first.to_lowercase().as_str() {
     "yes" => Judgement::Fits(rest.to_owned()),
     "no" => Judgement::DoesNotFit,
-    _ => Judgement::Unjudged(format!("the answer begins with neither yes nor no: {first:?}")),
+    _ => Judgement::Unread(format!("the answer begins with neither yes nor no: {first:?}")),
   }
 }
 
@@ -134,19 +143,19 @@ pub async fn judge(http: &HttpClient, config: &ClassifierConfig, memory: &Memory
   let unit_key = config.unit_key.as_deref();
   let answer = match gateway::post(http, &address, unit_key, &config.key_file, None, &ask).await {
     Ok(answer) => answer,
-    Err(why) => return Judgement::Unjudged(why),
+    Err(why) => return Judgement::Failed(why),
   };
   let status = answer.status();
   if !status.is_success() {
-    return Judgement::Unjudged(gateway::refusal(&address, status, None));
+    return Judgement::Failed(gateway::refusal(&address, status, None));
   }
   let body: Value = match answer.json().await {
     Ok(body) => body,
-    Err(why) => return Judgement::Unjudged(format!("{address}: the answer does not read: {why}")),
+    Err(why) => return Judgement::Failed(format!("{address}: the answer does not read: {why}")),
   };
   match body["choices"][0]["message"]["content"].as_str() {
     Some(content) => read_answer(content),
-    None => Judgement::Unjudged(format!("{address}: the answer holds no message")),
+    None => Judgement::Failed(format!("{address}: the answer holds no message")),
   }
 }
 
@@ -173,8 +182,8 @@ pub struct Came {
   pub failures: Vec<String>,
 }
 
-/// The run: the source sifted, each memory left judged, and each candidate written into the base unless the run
-/// is dry; without a classifier nothing is judged.
+/// The run: the source sifted, each memory left judged, and each candidate written into the base and each other
+/// verdict kept unless the run is dry; without a classifier nothing is judged.
 pub async fn raise(
   store: &Store,
   classifier: Option<&ClassifierConfig>,
@@ -211,6 +220,7 @@ pub async fn raise(
     .collect()
     .await;
   for (memory, judgement) in judged {
+    let mut verdict = None;
     match judgement {
       Judgement::Fits(reason) => {
         came.judged += 1;
@@ -218,10 +228,10 @@ pub async fn raise(
         let written = match base {
           None => None,
           Some(base) => match store.base_raise(base, &memory, &config.model, &reason).await {
-            Ok(row) => {
+            Ok(row) => row.map(|row| {
               came.written += 1;
-              Some(row.id)
-            }
+              row.id
+            }),
             Err(why) => {
               came.failures.push(format!("memory {}: {why}", memory.id));
               None
@@ -233,11 +243,22 @@ pub async fn raise(
       Judgement::DoesNotFit => {
         came.judged += 1;
         came.does_not_fit += 1;
+        verdict = Some(Verdict::No);
       }
-      Judgement::Unjudged(why) => {
+      Judgement::Unread(why) => {
+        came.unjudged += 1;
+        came.failures.push(format!("memory {}: {why}", memory.id));
+        verdict = Some(Verdict::Unread);
+      }
+      Judgement::Failed(why) => {
         came.unjudged += 1;
         came.failures.push(format!("memory {}: {why}", memory.id));
       }
+    }
+    if let Some(verdict) = verdict.filter(|_| !run.dry_run)
+      && let Err(why) = store.base_verdict(memory.id, verdict, &config.model).await
+    {
+      came.failures.push(format!("memory {}: {why}", memory.id));
     }
   }
   came.sifted = sifted;

@@ -679,26 +679,28 @@ root holds one. A deployment runs it after the service is up.
 <prefixes>] [--limit <n>] [--dry-run]` reads the database the configuration names, not the routes, and raises the
 candidates of the base from the source brain named (`docs/design.md`, 「Raising a memory to the base」).
 
-- **What it reads:** the source's live `tip`, `check` and `knowledge` memories, oldest first, at most `--limit`
-  of them where it is given. A memory is passed over where it links a subject of type `person` or `room`, or of a
-  type `--pass-over-types` names (comma-separated), or a subject whose key begins with a prefix
-  `--pass-over-keys` names (comma-separated, case set aside), and where a row of the base, under any status,
-  already names its lineage as its source's.
+- **What it reads:** the source's live `tip`, `check` and `knowledge` memories. A memory is passed over where
+  the design says it is bound or already answered (「Raising a memory to the base」), where it links a subject of
+  a type `--pass-over-types` names (comma-separated) or one whose key begins with a prefix `--pass-over-keys`
+  names (comma-separated, case set aside), and where it was judged as fitting no one else. Of those left,
+  `--limit` takes that many, the ones never asked first and then the oldest.
 - **What it asks:** each memory left goes to the classifier (「Configuration」) as one chat completion, the
-  question in the system message and the memory's type and words as the user's, and is a
+  question in the system message and the memory's type, words, situations and matters as the user's, and is a
   candidate where the answer's first word is `yes`. An ask that fails, or an answer that is neither yes nor no,
   leaves the memory unjudged, counted, for a later run. Without a classifier, nothing is judged and every memory
   left is counted as unjudged.
-- **What it writes:** the base where none stands, kind `org`, both keys `platform`, named `base`; then each
-  candidate as a first version there, `pending`, its source's type, text and importance, its subjects
-  but the `episode` ones, the labels `sourceBrainId`, `sourceMemoryId`, `sourceLineageId`, `candidateModel` and
-  `candidateReason` (the model's sentence), not locked, not internal-only and not shared, under the standing
-  `head` and the `actorName` `base-review`. Each candidate is its own transaction.
+- **What it writes:** the base where none stands, kind `org`, both keys `platform`, named `base`; each
+  candidate as a first version there, `pending`, its source's type, text and importance, its subjects but the
+  `episode` ones, tied to a node of the base for each situation and matter that calls its source to mind, the
+  node of every turn aside, the labels `sourceBrainId`, `sourceMemoryId`, `sourceLineageId`, `candidateModel`
+  and `candidateReason` (the model's sentence), not locked, not internal-only and not shared, under the
+  standing `head` and the `actorName` `base-review`, each in its own transaction; and the verdict of each
+  memory answered `no` or neither.
 - **What it prints:** ids and counts alone, never a text. A line per candidate, `candidate <source id> base
-  <base id or ->`, then one line of counts, `considered <n> person-or-room <n> type <n> key <n> raised <n> judged
-  <n> fits <n> does-not-fit <n> unjudged <n> written <n>`, and a line per subject type that passed a memory
-  over, `passed-over <type> <n>`. `--dry-run` asks the classifier and prints the same, and writes nothing; with
-  `--limit` it judges that many alone.
+  <base id or ->`, then one line of counts, `considered <n> person-or-room <n> type <n> key <n> bound <n> raised
+  <n> refused <n> judged <n> fits <n> does-not-fit <n> unjudged <n> written <n>`, and a line per subject type
+  that passed a memory over, `passed-over <type> <n>`. `--dry-run` asks the classifier and prints the same, and
+  writes nothing.
 
 ## Moving memories onto nodes
 

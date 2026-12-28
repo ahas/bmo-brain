@@ -13,7 +13,7 @@ const BASELINE: &str = include_str!("../migrations/0001_baseline.sql");
 const HELD_BACK_ORDERS_UNDO: &str = include_str!("../docs/held-back-orders-undo.sql");
 
 // The record every migrated database holds.
-const MIGRATED: [(i64, &str); 19] = [
+const MIGRATED: [(i64, &str); 20] = [
   (1, "baseline"),
   (2, "imported closing labels"),
   (3, "held by"),
@@ -33,6 +33,7 @@ const MIGRATED: [(i64, &str); 19] = [
   (17, "node conditions"),
   (18, "asks verified"),
   (19, "leftovers"),
+  (20, "base verdicts"),
 ];
 
 // The record an install from before 1.0.0 holds once every migration of its last release ran.
@@ -63,8 +64,11 @@ const BEFORE: &[(i64, &str)] = &[
 fn with_additions(laid: &str) -> String {
   let added = laid
     .to_owned()
-    .replace("brains.id bigint", &format!("{ASKS}, brains.id bigint"))
-    .replace("CREATE UNIQUE INDEX brains_account", &format!("{ASKS_INDEXES}, CREATE UNIQUE INDEX brains_account"))
+    .replace("brains.id bigint", &format!("{ASKS}, {BASE_VERDICTS}, brains.id bigint"))
+    .replace(
+      "CREATE UNIQUE INDEX brains_account",
+      &format!("{ASKS_INDEXES}, {BASE_VERDICTS_INDEX}, CREATE UNIQUE INDEX brains_account"),
+    )
     .replace("subjects.created_at bigint NO ", &format!("subjects.created_at bigint NO , {TENDINGS}"))
     .replace(
       "brains.kind text NO 'agent'::text, ",
@@ -166,6 +170,9 @@ const LEFTOVERS_INDEX: &str =
   "CREATE UNIQUE INDEX leftovers_pkey ON public.leftovers USING btree (brain_id, session_key, lineage_id)";
 // The columns and indexes of the tables the asks, the schedules, the held back orders and the held back signals migrations make, as `shape` writes them.
 const ASKS: &str = "asks.id bigint NO , asks.brain_id bigint NO , asks.at bigint NO , asks.words text NO , asks.moment text NO 'step'::text, asks.subject_ids ARRAY NO , asks.only_part text YES , asks.session_key text NO , asks.model text YES , asks.vectors ARRAY YES , asks.needed ARRAY NO '{}'::bigint[], asks.passed ARRAY NO '{}'::bigint[], asks.handed ARRAY NO , asks.waiting ARRAY YES , asks.complete boolean NO false, asks.checked_at bigint YES , asks.verified ARRAY NO '{}'::bigint[]";
+const BASE_VERDICTS: &str = "base_verdicts.memory_id bigint NO , base_verdicts.verdict text NO , base_verdicts.model text NO , base_verdicts.at bigint NO ";
+const BASE_VERDICTS_INDEX: &str =
+  "CREATE UNIQUE INDEX base_verdicts_pkey ON public.base_verdicts USING btree (memory_id)";
 const ORDER_VERDICTS: &str = "order_verdicts.first_id bigint NO , order_verdicts.second_id bigint NO , order_verdicts.verdict text NO ";
 const PAIR_VERDICTS: &str =
   "pair_verdicts.first_id bigint NO , pair_verdicts.second_id bigint NO , pair_verdicts.verdict text NO ";

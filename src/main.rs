@@ -131,19 +131,19 @@ enum ChainWord {
 
 #[derive(Subcommand)]
 enum BaseWord {
-  /// Raises the candidates of the base from a source brain: sifted by subject, judged by the classifier and
+  /// Raises the candidates of the base from a source brain: sifted, judged by the classifier and
   /// written as pending rows; prints ids and counts alone.
   Candidates {
     /// The source brain.
     #[arg(long, value_name = "brainId")]
     from: i64,
-    /// The subject types a memory is passed over for, beside a person and a room; comma-separated.
+    /// Subject types a memory is passed over for, beside those always passed over; comma-separated.
     #[arg(long, value_name = "types", value_delimiter = ',')]
     pass_over_types: Vec<String>,
     /// The beginnings of subject keys a memory is passed over for, case set aside; comma-separated.
     #[arg(long, value_name = "prefixes", value_delimiter = ',')]
     pass_over_keys: Vec<String>,
-    /// Reads at most this many memories of the source, the oldest.
+    /// Judges at most this many memories of the source, those never asked first.
     #[arg(long)]
     limit: Option<usize>,
     /// Judges and prints the same, and writes nothing.
@@ -176,6 +176,7 @@ async fn serve(config: &Config) -> Result<(), String> {
     .classifying(config.classifier.clone())
     .scheduling(config.schedule.clone());
   store.migrate().await.map_err(|why| format!("the migrations: {why}"))?;
+  store.base_made().await.map_err(|why| format!("the base: {why}"))?;
   // The vectors of the current model read in, then the embedder standing: it first fills every live row lacking
   // one (docs/design.md, 「Vectors」).
   let vectorised = store.load_vectors().await.map_err(|why| format!("the vectors: {why}"))?;
@@ -292,13 +293,15 @@ async fn base_candidates(config: &Config, run: bmo_brain::base::Run) -> Result<(
   }
   let sifted = &came.sifted;
   println!(
-    "considered {} person-or-room {} type {} key {} raised {} judged {} fits {} does-not-fit {} unjudged {} \
-     written {}",
+    "considered {} person-or-room {} type {} key {} bound {} raised {} refused {} judged {} fits {} \
+     does-not-fit {} unjudged {} written {}",
     sifted.considered,
     sifted.person_or_room,
     sifted.by_type,
     sifted.by_key,
+    sifted.bound,
     sifted.raised,
+    sifted.refused,
     came.judged,
     came.fits,
     came.does_not_fit,
