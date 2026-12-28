@@ -809,7 +809,9 @@ host's call protocol states.
   schemas and the manual; and once the release stays up, registers that folder with the tool host as the
   service's own tool, so no hand touches the registry. The registration allows every capability the manifest
   asks for, `room.chat` and `brain.lessons`: the host refuses a manifest asking for one it does not allow
-  and keeps the tool it already holds.
+  and keeps the tool it already holds. Where the tool host's command is missing or does not take those
+  options, the registration is skipped, the testbed is given the notice `brain-tool-unregistered` and the
+  deployment passes; a registration that a supporting host refuses fails the deployment.
 
 `GET /discipline` answers `text/plain`: the discipline a chat agent's system prompt carries, how it reads and
 writes its brain every turn, the same text the skill ships as `every-turn.md`.
@@ -837,7 +839,9 @@ host's call protocol states.
   beside the manifest.
 - **A deployment places it** in `tools/memory/.placed/` inside the release: the executable, the manifest, the
   schemas and the manual; and once the release stays up, registers that folder with the tool host as the
-  service's own tool, so no hand touches the registry.
+  service's own tool, so no hand touches the registry. Where the tool host's command is missing or does not
+  take those options, the registration is skipped, the testbed is given the notice `memory-tool-unregistered`
+  and the deployment passes; a registration that a supporting host refuses fails the deployment.
 
 ## The harness plugin
 

@@ -1,0 +1,4 @@
+#!/bin/sh
+case " $* " in *" --help "*) exit "${PROBE_EXIT:-0}" ;; esac
+echo "$*" >> "$HOME/put.log"
+exit "${PUT_EXIT:-0}"

@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "$*" >> "$HOME/notice.log"
+cat > "$HOME/notice.json"
+exit "${NOTICE_EXIT:-0}"

@@ -126,16 +126,29 @@ mkdir -p tools/brain/.placed
 cp bin/brain-tool tools/brain/tool.toml tools/brain/*.json tools/brain/manual.md tools/brain/.placed/
 '''
 
-# The placed tool registered with the tool host under this service's name, so every release carries its
-# tool without a hand on the registry; the host's command stands in its own deploy tree. It allows every
-# capability the manifest asks for: room.chat for a chat agent's entries, and brain.lessons for the narrower
-# form a run working for a chat agent holds.
+# The placed tool registered with the tool host under this service's name, so no hand touches the registry; the
+# host's command stands in its own deploy tree. It allows every capability the manifest asks for: room.chat for
+# a chat agent's entries, and brain.lessons for the narrower form a run working for a chat agent holds. A tool
+# host that is missing or does not take these options is noticed and passed.
 [[deploy.step]]
 id = "register-brain-tool"
 phase = "after-health"
 command = '''
 set -eu
-"$HOME/.local/share/bmo-pocket/deploy/bin/bmo-pocket" put --service brain --placed --allow room.chat --allow brain.lessons tools/brain/.placed
+put="$HOME/.local/share/bmo-pocket/deploy/bin/bmo-pocket"
+why=""
+if [ ! -x "$put" ]; then
+  why="bmo-pocket is not installed"
+elif ! "$put" put --service brain --placed --allow room.chat --allow brain.lessons --help >/dev/null 2>&1; then
+  why="the installed bmo-pocket does not take put --service --placed --allow"
+fi
+if [ -n "$why" ]; then
+  echo "tool brain is not registered: $why"
+  printf '{"repository":"bmo-brain","tools":["brain"],"why":"%s"}\n' "$why" |
+    "$HOME/.local/share/bmo-testbed/deploy/bin/bmo-testbed" notice brain-tool-unregistered || true
+  exit 0
+fi
+"$put" put --service brain --placed --allow room.chat --allow brain.lessons tools/brain/.placed
 '''
 
 # The brain's kinds of the delegation chain declared on the account service the data root's env/web.env names,
@@ -178,13 +191,27 @@ brain="$HOME/.local/share/bmo-brain/deploy/bin/bmo-brain"
 '''
 
 # The placed memory tool registered with the tool host under this service's name, carrying the room.tools
-# capability its entries ask for.
+# capability its entries ask for. A tool host that is missing or does not take these options is noticed and
+# passed.
 [[deploy.step]]
 id = "register-memory-tool"
 phase = "after-health"
 command = '''
 set -eu
-"$HOME/.local/share/bmo-pocket/deploy/bin/bmo-pocket" put --service brain --placed --allow room.tools tools/memory/.placed
+put="$HOME/.local/share/bmo-pocket/deploy/bin/bmo-pocket"
+why=""
+if [ ! -x "$put" ]; then
+  why="bmo-pocket is not installed"
+elif ! "$put" put --service brain --placed --allow room.tools --help >/dev/null 2>&1; then
+  why="the installed bmo-pocket does not take put --service --placed --allow"
+fi
+if [ -n "$why" ]; then
+  echo "tool memory is not registered: $why"
+  printf '{"repository":"bmo-brain","tools":["memory"],"why":"%s"}\n' "$why" |
+    "$HOME/.local/share/bmo-testbed/deploy/bin/bmo-testbed" notice memory-tool-unregistered || true
+  exit 0
+fi
+"$put" put --service brain --placed --allow room.tools tools/memory/.placed
 '''
 
 # the release a person's machine runs, packed as an artifact (bmo-testbed's docs/artifacts.md)

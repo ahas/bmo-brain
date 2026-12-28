@@ -32,6 +32,7 @@ mod promises;
 mod readings;
 mod recall;
 mod recall_times;
+mod register_tools;
 mod removals;
 mod rerank;
 mod road;
