@@ -47,6 +47,7 @@ fn ask(speakers: &[SubjectKey], words: &str, budget: Option<i64>) -> RecallAsk {
     only: None,
     explain: None,
     moment: None,
+    ..RecallAsk::default()
   }
 }
 
@@ -997,7 +998,9 @@ async fn an_answer_leaves_in_time_while_its_record_waits_and_the_use_is_recorded
     later(30).await;
   });
 
-  assert_eq!(searched(&recall.unwrap()), [row.id]);
+  let recall = recall.unwrap();
+  assert_eq!(searched(&recall), [row.id]);
+  assert!(!recall.recorded);
   let hits = "SELECT sum(hits)::bigint FROM memories";
   assert_eq!(counted(pool, hits).await, 0);
   holder.commit().await.unwrap();
@@ -1127,4 +1130,162 @@ async fn a_row_a_session_was_handed_takes_no_place_in_the_searched_share() {
     found.push(rest.len());
   }
   assert_eq!(found[0], found[1]);
+}
+
+/// A recorded ask of the room about the kiln, its block bounded to `max` characters.
+fn bounded(max: i64, key: &str) -> RecallAsk {
+  RecallAsk {
+    session_key: Some("session-a".to_owned()),
+    record: None,
+    max_chars: Some(max),
+    hand_key: Some(key.to_owned()),
+    ..in_the_room("kiln")
+  }
+}
+
+fn chosen(recall: &Recall) -> Vec<i64> {
+  recall.chosen.iter().map(|c| c.memory_id).collect()
+}
+
+async fn kiln_notes(client: &BrainClient, brain: i64, count: usize) -> Vec<i64> {
+  let mut ids = Vec::new();
+  for n in 0..count {
+    let note = memory(&format!("The kiln log {n} is kept by the door."), 5, &[]);
+    ids.push(client.memory_add(brain, &note).await.unwrap().id);
+  }
+  ids.sort_unstable();
+  ids
+}
+
+#[tokio::test]
+async fn a_bounded_block_keeps_its_bound_puts_the_rooms_rule_first_and_marks_what_it_printed() {
+  // No activation cut, so the notes are found beside the rule.
+  let served = Served::ruled(Rules {
+    actr_threshold: -100.0,
+    recall_ms: 60_000,
+    ..Rules::default()
+  })
+  .await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  kiln_notes(client, brain, 6).await;
+  let rule = room_rule(client, brain).await;
+
+  let recall = client.recall(brain, &bounded(200, "a")).await.unwrap();
+
+  assert!(recall.block.encode_utf16().count() <= 200, "{}", recall.block);
+  assert_eq!(chosen(&recall).first(), Some(&rule), "{}", recall.block);
+  assert!(recall.more && recall.recorded, "{recall:?}");
+  let mut marked: Vec<i64> = sqlx::query_scalar("SELECT memory_id FROM handouts")
+    .fetch_all(&served.store.pool)
+    .await
+    .unwrap();
+  let mut printed = chosen(&recall);
+  marked.sort_unstable();
+  printed.sort_unstable();
+  assert_eq!(marked, printed);
+}
+
+#[tokio::test]
+async fn what_the_bound_leaves_out_comes_once_and_what_never_arrived_comes_again() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let notes = kiln_notes(client, brain, 6).await;
+
+  let first = client.recall(brain, &bounded(150, "a")).await.unwrap();
+  let mut handed = chosen(&first);
+  // The asks that follow name nothing the notes hold, so what is left over alone brings them.
+  let mut more = first.more;
+  for n in 0..6 {
+    if !more {
+      break;
+    }
+    let ask = RecallAsk {
+      words: "weather".to_owned(),
+      ..bounded(150, &format!("b{n}"))
+    };
+    let next = client.recall(brain, &ask).await.unwrap();
+    handed.extend(chosen(&next));
+    more = next.more;
+  }
+  handed.sort_unstable();
+  assert_eq!(handed, notes);
+
+  let again = RecallAsk {
+    words: "weather".to_owned(),
+    unreached: vec!["a".to_owned()],
+    ..bounded(2_000, "c")
+  };
+  let again = client.recall(brain, &again).await.unwrap();
+  let mut lost = chosen(&first);
+  let mut back = chosen(&again);
+  lost.sort_unstable();
+  back.sort_unstable();
+  assert_eq!(back, lost);
+}
+
+#[tokio::test]
+async fn a_row_longer_than_the_bound_comes_in_pieces_and_a_lost_piece_begins_it_again() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let words: Vec<String> = (0..60).map(|n| format!("step{n:02}")).collect();
+  let text = format!("The kiln order: {}.", words.join(" "));
+  let long = client.memory_add(brain, &memory(&text, 5, &[])).await.unwrap().id;
+  let said = |recall: &Recall| {
+    let words = recall.block.split_once("] ").unwrap().1;
+    let words = words.strip_prefix("(continued) ").unwrap_or(words);
+    words.strip_suffix(" (to be continued)").unwrap_or(words).to_owned()
+  };
+  let marks = async || counted(&served.store.pool, "SELECT count(*) FROM handouts").await;
+
+  let first = client.recall(brain, &bounded(200, "a")).await.unwrap();
+  assert!(first.more && first.block.encode_utf16().count() <= 200, "{}", first.block);
+  assert_eq!(marks().await, 0);
+
+  let lost = RecallAsk {
+    unreached: vec!["a".to_owned()],
+    ..bounded(200, "b")
+  };
+  let mut recall = client.recall(brain, &lost).await.unwrap();
+  assert_eq!(recall.block, first.block);
+
+  let mut whole = said(&recall);
+  for n in 0..6 {
+    if !recall.more {
+      break;
+    }
+    recall = client.recall(brain, &bounded(200, &format!("c{n}"))).await.unwrap();
+    assert_eq!(chosen(&recall), [long]);
+    assert!(recall.block.encode_utf16().count() <= 200, "{}", recall.block);
+    whole.push_str(&said(&recall));
+  }
+  assert_eq!(whole, text);
+  assert_eq!(marks().await, 1);
+
+  // The first piece that arrived is found lost only after the last one went.
+  let late = RecallAsk {
+    unreached: vec!["b".to_owned()],
+    ..bounded(200, "d")
+  };
+  assert_eq!(client.recall(brain, &late).await.unwrap().block, first.block);
+}
+
+#[tokio::test]
+async fn a_rule_taken_back_is_not_handed_to_another_rooms_turn() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let rule = room_rule(client, brain).await;
+  assert_eq!(chosen(&client.recall(brain, &bounded(500, "a")).await.unwrap()), [rule]);
+
+  let elsewhere = RecallAsk {
+    room: Some(subject("room", "room:b")),
+    words: "weather".to_owned(),
+    unreached: vec!["a".to_owned()],
+    ..bounded(500, "b")
+  };
+  assert!(client.recall(brain, &elsewhere).await.unwrap().chosen.is_empty());
+  assert_eq!(chosen(&client.recall(brain, &bounded(500, "c")).await.unwrap()), [rule]);
 }

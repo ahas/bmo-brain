@@ -2600,6 +2600,16 @@ export interface components {
              */
             ending: number[];
             explain?: components["schemas"]["Explained"] | null;
+            /**
+             * @description Whether `maxChars` left rows, or a part of one, for a later ask.
+             * @default false
+             */
+            more: boolean;
+            /**
+             * @description Whether this answer's hand-out stood recorded as it left.
+             * @default false
+             */
+            recorded: boolean;
             /** Format: int64 */
             tokenCount: number;
             /**
@@ -2622,6 +2632,14 @@ export interface components {
             concepts: string[];
             /** @description Whether the answer says how each row came and which the budget left out; with `record` false alone. */
             explain?: boolean | null;
+            /** @description The caller's name for this answer, kept on the marks it leaves. */
+            handKey?: string | null;
+            /**
+             * Format: int64
+             * @description The most characters the block takes, counted in UTF-16 units; no bound where none is given. What it
+             *     leaves out waits for the session's next ask.
+             */
+            maxChars?: number | null;
             /**
              * @description Whether the words are a message someone sent or a step of work under way, which the reading that follows
              *     the answer is told; a step where none is given.
@@ -2638,6 +2656,11 @@ export interface components {
             /** Format: int64 */
             sessionOpenedAt?: number | null;
             /**
+             * Format: int64
+             * @description Of `maxChars`, what only the rules of a named room may take.
+             */
+            spareChars?: number | null;
+            /**
              * @description Everyone who spoke this turn.
              * @default []
              */
@@ -2652,6 +2675,11 @@ export interface components {
              * @default []
              */
             subjects: components["schemas"]["SubjectKey"][];
+            /**
+             * @description The `handKey` of each earlier answer that never arrived: its marks are taken back and its rows handed
+             *     again.
+             */
+            unreached?: string[];
             /**
              * @description The words of the turn.
              * @default
@@ -3472,6 +3500,14 @@ export interface components {
             concepts: string[];
             /** @description Whether the answer says how each row came and which the budget left out; with `record` false alone. */
             explain?: boolean | null;
+            /** @description The caller's name for this answer, kept on the marks it leaves. */
+            handKey?: string | null;
+            /**
+             * Format: int64
+             * @description The most characters the block takes, counted in UTF-16 units; no bound where none is given. What it
+             *     leaves out waits for the session's next ask.
+             */
+            maxChars?: number | null;
             /**
              * @description Whether the words are a message someone sent or a step of work under way, which the reading that follows
              *     the answer is told; a step where none is given.
@@ -3493,6 +3529,11 @@ export interface components {
             /** Format: int64 */
             sessionOpenedAt?: number | null;
             /**
+             * Format: int64
+             * @description Of `maxChars`, what only the rules of a named room may take.
+             */
+            spareChars?: number | null;
+            /**
              * @description Everyone who spoke this turn.
              * @default []
              */
@@ -3507,6 +3548,11 @@ export interface components {
              * @default []
              */
             subjects: components["schemas"]["SubjectKey"][];
+            /**
+             * @description The `handKey` of each earlier answer that never arrived: its marks are taken back and its rows handed
+             *     again.
+             */
+            unreached?: string[];
             /**
              * @description The words of the turn.
              * @default

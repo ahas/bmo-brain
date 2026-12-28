@@ -232,6 +232,7 @@ fn ask(words: &str) -> RecallAsk {
     only: None,
     explain: None,
     moment: None,
+    ..RecallAsk::default()
   }
 }
 

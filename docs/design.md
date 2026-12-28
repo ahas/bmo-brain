@@ -591,6 +591,16 @@ The brain answers a block and a list of what it chose.
   waits on. A fold leaves nothing waiting. An explained recall reads its own rows, waits for them, answers them
   past its block and keeps nothing; it reads only where fewer than
   `reads_at_once` asks are being read, and waits `read_ms` at most.
+- **A caller may bound a block in characters** (`maxChars`, in UTF-16 units) beside the token budget: rows go
+  whole, the rules of a named room first and alone up to the whole bound (`spareChars` of it is theirs alone),
+  then what the words brought, at least `searched_share` of the bound, then what is owed to who and what the
+  turn names, the nearest to the words first. A row handed already is not said.
+- **What the bound leaves out is left over** for the session's next ask that names a bound, ahead of what a
+  reading picked, a rule of a named room or person aside, which is owed again wherever they are named. A row
+  longer than the bound goes in pieces and is marked with its last one.
+- **An answer that never arrived is taken back** (`unreached`, the `handKey` it was asked with): its marks go
+  and its rows are left over. The answer says whether it stood `recorded` as it left and whether there is
+  `more`.
 - **Two parts within one budget** of about one and a half to two thousand tokens: the fixed core, the few
   memories that stand on every turn of that room (its situation rules, the head of the sheet of everyone who
   spoke, and what a holder left), and the searched part, chosen by activation. No line of the core runs past

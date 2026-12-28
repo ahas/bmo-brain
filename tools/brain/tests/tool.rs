@@ -167,7 +167,8 @@ async fn a_step_recall_leaves_out_what_the_run_wrote_and_is_not_asked_where_the_
   let asked = json!({ "words": "running the suite", "step": true, "moment": "message" });
   let own = called_under(&served, "brain_recall", asked.clone(), session("agent-a", "job-1", "on"));
 
-  assert_eq!(own["structuredContent"], json!({ "block": "", "chosen": [] }), "{own}");
+  let none = json!({ "block": "", "chosen": [], "recorded": true, "more": false });
+  assert_eq!(own["structuredContent"], none, "{own}");
 
   let other = called_under(&served, "brain_recall", asked.clone(), session("agent-a", "job-2", "on"));
   let block = other["structuredContent"]["block"].as_str().unwrap();
@@ -1261,6 +1262,38 @@ async fn a_paired_agents_memories_are_read_beside_the_agents_own_and_no_other_ag
 
   assert_eq!(shared_texts(&worked), both, "{worked}");
   assert_eq!(*asked.lock().unwrap(), ["agent-a"]);
+  serving.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_of_the_agents_and_its_partners_memories_keeps_the_bound_on_characters() {
+  let served = Served::new().await;
+  let (port, _, serving) = paired().await;
+  let root = AgencyRoot::new("bounded", port);
+  let tips =
+    |whose: &str| (0..5).map(|n| format!("{whose} kiln tip {n}, kept by the door.")).collect::<Vec<_>>();
+  for (account, agent, whose) in [("account-a", "agent-a", "Own"), ("account-b", "agent-b", "Paired")] {
+    let texts = tips(whose);
+    let rows: Vec<(&str, Value)> = texts.iter().map(|text| (text.as_str(), json!([]))).collect();
+    holding(&served, account, agent, &rows).await;
+  }
+
+  let recalled = |max: i64, run: &str| {
+    let asked = json!({ "words": "firing the kiln", "max_chars": max, "hand_key": "a" });
+    let answer = called_under(&served, "brain_recall", asked, root.session("agent-a", run));
+    answer["structuredContent"].clone()
+  };
+
+  for (max, run) in [(150, "run-1"), (400, "run-2")] {
+    let answer = recalled(max, run);
+    let block = answer["block"].as_str().unwrap();
+    assert!(i64::try_from(block.encode_utf16().count()).unwrap() <= max, "{block}");
+    assert_eq!(answer["more"], json!(true), "{answer}");
+    assert_eq!(answer["recorded"], json!(true), "{answer}");
+  }
+  let roomy = recalled(2_000, "run-3");
+  let block = roomy["block"].as_str().unwrap();
+  assert!(block.contains("Paired kiln tip") && block.encode_utf16().count() <= 2_000, "{block}");
   serving.abort();
 }
 

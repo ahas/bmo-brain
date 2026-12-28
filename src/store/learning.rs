@@ -484,7 +484,7 @@ impl Store {
     };
     reopen_as(&mut tx, &learned.invalidated_ids, memory.id).await?;
     if let Some(session) = &body.session_key {
-      mark(&mut tx, brain_id, session, &[memory.id], at).await?;
+      mark(&mut tx, brain_id, session, &[memory.id], None, at).await?;
     }
     let written = memory.id;
     self.commit(tx).await?;

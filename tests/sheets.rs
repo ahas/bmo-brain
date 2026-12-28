@@ -351,6 +351,7 @@ async fn recall_core_carries_the_cap_of_a_speakers_facts_newest_first_and_keeps_
     only: None,
     explain: None,
     moment: None,
+    ..RecallAsk::default()
   };
 
   let recall = client.recall(brain, &ask(None)).await.unwrap();

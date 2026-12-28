@@ -1,6 +1,6 @@
 //! What a turn is handed (docs/design.md, 「Recall」) and a session's fold.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -10,15 +10,16 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use tokio::task::{JoinError, JoinSet};
 use tokio::time::{Instant, timeout_at};
 
-use super::block::{Block, compose};
+use super::block::{Block, Bound, Cut, compose};
 use super::brains::{brain_of, given};
 use super::cues::{Cues, Situation};
 use super::experience::Recollection;
+use super::leftovers;
 use super::matching::{Matched, Nodes, Turned, UNTIED, instruction};
 use super::misses::Asked;
 use super::ranking::{DAY_MS, Weighed, active_before};
 use super::reading::{Offering, Reading};
-use super::readings::{Likeness, Question, Scored, Waiting, reading_places};
+use super::readings::{Likeness, Question, Scored, reading_places};
 use super::recalls::{Progress, Stage, Watch};
 use super::rules::Rules;
 use super::score::{Signals, score};
@@ -127,6 +128,8 @@ fn nothing(budget: i64) -> Recall {
     consolidation_due: false,
     ending: Vec::new(),
     explain: None,
+    recorded: false,
+    more: false,
   }
 }
 
@@ -199,8 +202,9 @@ struct Search {
 /// The rows chosen for a turn: the block, the rows offered to it part by part, and those appended past it.
 struct Chosen {
   block: Block,
-  offered: [Vec<Weighed>; 4],
+  offered: [Vec<Weighed>; 5],
   appended: Vec<Weighed>,
+  cut: Cut,
 }
 
 /// What a recall is for: a turn's opening, a step of a turn under way, a learning's probe, or the turn of the
@@ -233,14 +237,24 @@ impl Purpose {
   }
 }
 
-/// The lineages of the rows the block holds of those offered to it.
-fn lineages(block: &Block, offered: &[Vec<Weighed>; 4]) -> Vec<i64> {
+/// The lineages of the rows the block holds whole of those offered to it.
+fn lineages(block: &Block, offered: &[Vec<Weighed>; 5], cut: &Cut) -> Vec<i64> {
   block
     .chosen
     .iter()
+    .filter(|choice| !cut.unfinished.iter().any(|(id, _)| *id == choice.memory_id))
     .filter_map(|choice| offered.iter().flatten().find(|m| m.memory.id == choice.memory_id))
     .map(|weighed| weighed.memory.lineage_id)
     .collect()
+}
+
+/// Whether a row is an instruction of rooms the turn is not in, or a rule of persons it does not name.
+fn elsewhere(memory: &Memory, situation: &Situation) -> bool {
+  let unnamed = |kind: &str| {
+    let mut mine = memory.subjects.iter().filter(|subject| subject.kind == kind).peekable();
+    mine.peek().is_some() && !mine.any(|subject| situation.people.contains(&subject.id))
+  };
+  instruction(memory) && unnamed("room") || memory.kind == "rule" && unnamed("person")
 }
 
 /// What the score reads of a row against the turn.
@@ -446,6 +460,20 @@ impl Store {
       }
       None => self.rules.budget_tokens,
     };
+    if let Some(max) = ask.max_chars
+      && max < 1
+    {
+      return Err(Fault::BadRequest(format!("maxChars is {max}; it is at least 1.")));
+    }
+    let spare = ask.spare_chars.unwrap_or(0);
+    if spare < 0 || ask.max_chars.is_some_and(|max| spare >= max) {
+      return Err(Fault::BadRequest(format!(
+        "spareChars is {spare}; it is at least 0 and under maxChars."
+      )));
+    }
+    if let Some(key) = &ask.hand_key {
+      given("handKey", key)?;
+    }
     let explain = ask.explain == Some(true);
     if explain && ask.record != Some(false) {
       return Err(Fault::BadRequest("explain is asked with record false.".to_owned()));
@@ -609,15 +637,16 @@ impl Store {
       must.retain(|weighed| !marked.contains(&weighed.memory.id));
     }
     let core: Vec<Weighed> = core.into_iter().map(weighed).collect();
-    let block = compose(
-      &self.rules,
-      budget,
-      [&core, &must, &[], &[]],
-      &marked,
-      &Default::default(),
-      &BTreeSet::new(),
-    );
+    let offered: [&[Weighed]; 5] = [&core, &must, &[], &[], &[]];
+    let mut block = compose(&self.rules, budget, offered, &marked, &Default::default(), &BTreeSet::new());
+    let cut = match ask.max_chars {
+      Some(max) => {
+        block.pack(&self.bound(ask, max, &situation, &BTreeMap::new(), &HashMap::new()), &offered)
+      }
+      None => Cut::default(),
+    };
     Ok(Recall {
+      more: !cut.left.is_empty() || !cut.unfinished.is_empty(),
       block: block.lines.join("\n"),
       token_count: block.spent,
       chosen: block.chosen,
@@ -768,15 +797,17 @@ impl Store {
         .map(|memory| memory.id)
         .collect(),
     };
-    let core = std::mem::take(&mut found.core);
-    let parts = (core, found.must, found.standing);
+    let parts = (
+      std::mem::take(&mut found.core),
+      std::mem::take(&mut found.must),
+      std::mem::take(&mut found.standing),
+    );
     let Chosen {
       block,
       offered,
       appended,
-    } = self
-      .choose(&mut tx, &turn, budget, parts, &explained_picks, &found.cues, &ending)
-      .await?;
+      cut,
+    } = self.choose(&mut tx, &turn, budget, parts, &explained_picks, &found, &ending).await?;
     // Another brain's nodes are not another agent's to read.
     let explained = (explain && reader.is_none()).then(|| {
       let trail = |memory: &Memory| found.matched.trail(memory, &reading);
@@ -805,7 +836,9 @@ impl Store {
         (importance, importance >= self.rules.consolidation_threshold)
       }
     };
-    let answer = Recall {
+    let mut answer = Recall {
+      recorded: false,
+      more: !cut.left.is_empty() || !cut.unfinished.is_empty(),
       block: block.lines.join("\n"),
       ending: block.chosen.iter().map(|c| c.memory_id).filter(|id| ending.contains(id)).collect(),
       explain: explained,
@@ -822,9 +855,9 @@ impl Store {
 
     let mut kept = None;
     if ask.record.unwrap_or(true) {
-      self.record(&mut tx, &turn, &block, found.any).await?;
+      self.record(&mut tx, &turn, &block, &cut, found.any).await?;
       if let (Some(question), Some(session)) = (question, &ask.session_key) {
-        let handed = lineages(&block, &offered);
+        let handed = lineages(&block, &offered, &cut);
         let likeness = Likeness {
           subject_ids: situation.named.clone(),
           only: ask.only,
@@ -834,6 +867,8 @@ impl Store {
       }
     }
     self.commit_recall(tx).await?;
+    // The copy that may have left before this commit says it was not recorded.
+    answer.recorded = ask.record.unwrap_or(true);
     if let Some((id, question, likeness)) = kept {
       self.read_later(id, question, scored, likeness, found.pieces);
     }
@@ -867,6 +902,25 @@ impl Store {
     })
   }
 
+  /// What a bounded recall's block is packed by.
+  fn bound<'a>(
+    &self,
+    ask: &RecallAsk,
+    max: i64,
+    situation: &'a Situation,
+    sent: &'a BTreeMap<i64, usize>,
+    cosine: &'a HashMap<i64, f64>,
+  ) -> Bound<'a> {
+    Bound {
+      max: usize::try_from(max).unwrap_or(0),
+      spare: usize::try_from(ask.spare_chars.unwrap_or(0)).unwrap_or(0),
+      share: self.rules.searched_share,
+      named: &situation.people,
+      sent,
+      cosine,
+    }
+  }
+
   /// The rows handed now used, and the turn's ask by words counted, kept as a miss where even the widened
   /// search found nothing. A shared reading only marks them for its reader's session.
   async fn record(
@@ -874,17 +928,25 @@ impl Store {
     conn: &mut PgConnection,
     turn: &TurnRead<'_>,
     block: &Block,
+    cut: &Cut,
     any: bool,
   ) -> Held<()> {
-    let handed: Vec<i64> = block.chosen.iter().filter(|c| !c.marked).map(|c| c.memory_id).collect();
+    let handed: Vec<i64> = block
+      .chosen
+      .iter()
+      .filter(|c| !c.marked && !cut.unfinished.iter().any(|(id, _)| *id == c.memory_id))
+      .map(|c| c.memory_id)
+      .collect();
+    let hand_key = turn.ask.hand_key.as_deref();
     if let Some(reader) = turn.purpose.reader() {
       if let Some(session) = turn.ask.session_key.as_deref().filter(|_| !handed.is_empty()) {
-        mark(conn, reader, session, &handed, turn.at).await?;
+        mark(conn, reader, session, &handed, hand_key, turn.at).await?;
       }
       return Ok(());
     }
     if !handed.is_empty() {
-      self.hit(conn, turn.brain_id, &handed, turn.ask.session_key.as_deref(), turn.at).await?;
+      let session = turn.ask.session_key.as_deref().map(|session| (session, hand_key));
+      self.hit(conn, turn.brain_id, &handed, session, turn.at).await?;
     }
     self.count_ask(conn, turn.brain_id, Asked::Recall, &turn.ask.words, any).await
   }
@@ -1296,8 +1358,8 @@ impl Store {
   }
 
   /// The block chosen for the turn, a step's and a shared reading's cut to what the session was not handed
-  /// yet, with the rows earlier asks' readings left waiting for the session, and past it the rows of an
-  /// explained ask's own reading.
+  /// yet, with what earlier bounded asks left over and the rows earlier asks' readings left waiting for the
+  /// session, and past it the rows of an explained ask's own reading; packed under the ask's bound.
   #[allow(clippy::too_many_arguments)]
   async fn choose(
     &self,
@@ -1306,9 +1368,10 @@ impl Store {
     budget: i64,
     (mut core, mut must, mut standing): (Vec<Memory>, Vec<Weighed>, Vec<Weighed>),
     explained_picks: &[i64],
-    cues: &Cues,
+    search: &Search,
     ending: &BTreeSet<i64>,
   ) -> Held<Chosen> {
+    let cues = &search.cues;
     let session = &turn.ask.session_key;
     // One step or shared reading of a session at a time from here, so those that run at once hand a row once. A
     // whole recall takes no lock: it can still hold the rows it released, which a step holding the lock may wait
@@ -1322,6 +1385,21 @@ impl Store {
         .bind(session)
         .execute(&mut *conn)
         .await?;
+    }
+
+    // What waits is claimed and handed in this transaction, so an answer that never leaves takes nothing.
+    // Claimed first, as a fold takes the asks, then the marks, then what is left over.
+    let recorded = turn.ask.record.unwrap_or(true) && turn.ask.explain != Some(true);
+    let takes_waiting = matches!(turn.purpose, Purpose::Turn | Purpose::Step) && recorded;
+    let claimed = match session {
+      Some(session) if takes_waiting => self.claim_waiting(conn, turn.brain_id, session).await?,
+      _ => Vec::new(),
+    };
+    // An ask naming neither a bound nor an answer that never arrived leaves what is left over alone.
+    let bounded = turn.ask.max_chars.is_some() || !turn.ask.unreached.is_empty();
+    let keeps = session.as_deref().filter(|_| bounded && recorded && turn.purpose != Purpose::Probe);
+    if let Some(session) = keeps {
+      leftovers::take_back(conn, marks_of, session, &turn.ask.unreached).await?;
     }
 
     // The marks: what this session was handed before, in these versions.
@@ -1340,14 +1418,6 @@ impl Store {
     let core: Vec<Weighed> =
       core.into_iter().map(|memory| self.weigh(memory, turn.reading, cues)).collect();
 
-    // What waits is claimed and handed in this transaction, so an answer that never leaves takes nothing.
-    let takes_waiting = matches!(turn.purpose, Purpose::Turn | Purpose::Step)
-      && turn.ask.record.unwrap_or(true)
-      && turn.ask.explain != Some(true);
-    let claimed = match session {
-      Some(session) if takes_waiting => self.claim_waiting(conn, turn.brain_id, session).await?,
-      _ => Vec::new(),
-    };
     let mut seen = BTreeSet::new();
     let wanted: Vec<i64> = claimed
       .iter()
@@ -1370,7 +1440,41 @@ impl Store {
       let id = weighed.memory.id;
       !marked.contains(&id) && !ahead.contains(&id) && turn.takes(&weighed.memory)
     });
-    standing.retain(|weighed| !waiting.iter().any(|one| one.memory.id == weighed.memory.id));
+
+    let kept = match keeps {
+      Some(session) => leftovers::kept(conn, marks_of, session, turn.brain_id).await?,
+      None => Vec::new(),
+    };
+    let wanted: Vec<i64> = kept.iter().map(|one| one.lineage_id).collect();
+    let rows = leftovers::live(conn, turn.brain_id, &wanted).await?;
+    let mut over = self.weighed(conn, turn, rows, cues).await?;
+    let live: BTreeSet<i64> = over.iter().map(|weighed| weighed.memory.lineage_id).collect();
+    let mut over_gone: Vec<i64> =
+      wanted.iter().copied().filter(|lineage| !live.contains(lineage)).collect();
+    over_gone.extend(
+      over
+        .iter()
+        .filter(|weighed| marked.contains(&weighed.memory.id))
+        .map(|weighed| weighed.memory.lineage_id),
+    );
+    // How far each row sent in part was sent; a new version is sent from its start.
+    let sent: BTreeMap<i64, usize> = over
+      .iter()
+      .filter_map(|weighed| {
+        let one = kept.iter().find(|one| one.memory_id == weighed.memory.id)?;
+        Some((one.memory_id, usize::try_from(one.from_char).ok()?))
+      })
+      .collect();
+    over.retain(|weighed| {
+      let id = weighed.memory.id;
+      !marked.contains(&id)
+        && !ahead.contains(&id)
+        && turn.takes(&weighed.memory)
+        && turn.offering.allows(id)
+        && !elsewhere(&weighed.memory, turn.situation)
+    });
+    waiting.retain(|weighed| !over.iter().any(|one| one.memory.id == weighed.memory.id));
+    standing.retain(|weighed| !waiting.iter().chain(&over).any(|one| one.memory.id == weighed.memory.id));
     let mut appended = self.picked(conn, turn, explained_picks, cues).await?;
     appended
       .retain(|weighed| turn.takes(&weighed.memory) && !(once && marked.contains(&weighed.memory.id)));
@@ -1381,6 +1485,7 @@ impl Store {
       .chain(&waiting)
       .chain(&standing)
       .chain(&appended)
+      .chain(&over)
       .map(|weighed| &weighed.memory)
       .filter(|memory| !marked.contains(&memory.id) && !memory.supersedes.is_empty())
       .map(|memory| memory.id)
@@ -1388,18 +1493,63 @@ impl Store {
     // A replaced row's words were never held to the sharing condition.
     let replacing = if reader.is_some() { Vec::new() } else { replacing };
     let before = self.previous_values(conn, &replacing, turn.at).await?;
-    let offered = [core, must, waiting, standing];
-    let [core, must, waiting, standing] = &offered;
-    let mut block = compose(&self.rules, budget, [core, must, waiting, standing], &marked, &before, ending);
+    let offered = [core, must, waiting, standing, over];
+    let parts = offered.each_ref().map(Vec::as_slice);
+    let mut block = compose(&self.rules, budget, parts, &marked, &before, ending);
     block.append(&appended, &marked, &before);
+    let cut = match turn.ask.max_chars {
+      Some(max) => {
+        let cosine = self.cosines(&offered, search.query.as_ref());
+        block.pack(&self.bound(turn.ask, max, turn.situation, &sent, &cosine), &parts)
+      }
+      None => Cut::default(),
+    };
+    let printed = lineages(&block, &offered, &cut);
+    let lineage = |id: i64| {
+      offered
+        .iter()
+        .flatten()
+        .find(|weighed| weighed.memory.id == id)
+        .map(|weighed| weighed.memory.lineage_id)
+    };
     if !claimed.is_empty() {
-      self.settle_waiting(conn, &claimed, gone, &offered, &block).await?;
+      // A row sent in part goes on as left over.
+      gone.extend(cut.unfinished.iter().filter_map(|(id, _)| lineage(*id)));
+      gone.extend(&printed);
+      self.drop_waiting(conn, &claimed, &gone, &printed).await?;
+    }
+    if let Some(session) = keeps {
+      over_gone.extend(&printed);
+      leftovers::settled(conn, marks_of, session, &over_gone).await?;
+      for (id, from) in &cut.unfinished {
+        if let Some(lineage) = lineage(*id) {
+          let row = (lineage, *id, i64::try_from(*from).unwrap_or(0));
+          leftovers::sent_to(conn, marks_of, session, row, turn.ask.hand_key.as_deref()).await?;
+        }
+      }
+      let left: Vec<(i64, i64)> =
+        cut.keep.iter().filter_map(|id| lineage(*id).map(|lineage| (lineage, *id))).collect();
+      leftovers::keep(conn, marks_of, session, &left).await?;
     }
     Ok(Chosen {
       block,
       offered,
       appended,
+      cut,
     })
+  }
+
+  /// Each offered row's cosine with the turn's words, where the words and the row have a vector.
+  fn cosines(&self, offered: &[Vec<Weighed>; 5], query: Option<&Query>) -> HashMap<i64, f64> {
+    let Some(query) = query else {
+      return HashMap::new();
+    };
+    let ids: Vec<i64> = offered.iter().flatten().map(|weighed| weighed.memory.id).collect();
+    self
+      .units_of(&ids)
+      .into_iter()
+      .map(|(id, unit)| (id, f64::from(dot(&unit, &query.unit))))
+      .collect()
   }
 
   /// The live rows of these lineages, weighed, in the lineages' order.
@@ -1414,6 +1564,17 @@ impl Store {
       return Ok(Vec::new());
     }
     let rows = self.live_of(conn, turn.brain_id, lineages).await?;
+    self.weighed(conn, turn, rows, cues).await
+  }
+
+  /// These rows, weighed for the turn.
+  async fn weighed(
+    &self,
+    conn: &mut PgConnection,
+    turn: &TurnRead<'_>,
+    rows: Vec<MemoryRow>,
+    cues: &Cues,
+  ) -> Held<Vec<Weighed>> {
     Ok(
       self
         .members(conn, rows)
@@ -1424,23 +1585,8 @@ impl Store {
     )
   }
 
-  /// The rows printed now counted as handed and, with those `gone` already, waiting no longer. A row the ask did
-  /// not take, or the budget left out, waits on.
-  async fn settle_waiting(
-    &self,
-    conn: &mut PgConnection,
-    claimed: &[Waiting],
-    mut gone: Vec<i64>,
-    offered: &[Vec<Weighed>; 4],
-    block: &Block,
-  ) -> Held<()> {
-    let printed = lineages(block, offered);
-    gone.extend(&printed);
-    self.drop_waiting(conn, claimed, &gone, &printed).await
-  }
-
   /// A session folded or handed off: its marks cleared, so what it knew may attach to the next, and nothing
-  /// left waiting for it.
+  /// left waiting or left over for it.
   pub async fn fold(&self, brain_id: i64, body: &Fold) -> Held<i64> {
     given("sessionKey", &body.session_key)?;
     let mut tx = self.begin().await?;
@@ -1460,6 +1606,11 @@ impl Store {
       .execute(&mut *tx)
       .await?
       .rows_affected();
+    sqlx::query("DELETE FROM leftovers WHERE brain_id = $1 AND session_key = $2")
+      .bind(brain_id)
+      .bind(&body.session_key)
+      .execute(&mut *tx)
+      .await?;
     self.commit(tx).await?;
     Ok(cleared as i64)
   }

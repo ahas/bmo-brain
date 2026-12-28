@@ -278,6 +278,7 @@ async fn a_turns_words_end_no_row_and_a_confirmation_is_recorded_on_it() {
         only: None,
         explain: None,
         moment: None,
+        ..RecallAsk::default()
       },
     )
     .await

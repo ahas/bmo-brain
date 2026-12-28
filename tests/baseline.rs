@@ -13,7 +13,7 @@ const BASELINE: &str = include_str!("../migrations/0001_baseline.sql");
 const HELD_BACK_ORDERS_UNDO: &str = include_str!("../docs/held-back-orders-undo.sql");
 
 // The record every migrated database holds.
-const MIGRATED: [(i64, &str); 18] = [
+const MIGRATED: [(i64, &str); 19] = [
   (1, "baseline"),
   (2, "imported closing labels"),
   (3, "held by"),
@@ -32,6 +32,7 @@ const MIGRATED: [(i64, &str); 18] = [
   (16, "held back signals"),
   (17, "node conditions"),
   (18, "asks verified"),
+  (19, "leftovers"),
 ];
 
 // The record an install from before 1.0.0 holds once every migration of its last release ran.
@@ -90,8 +91,8 @@ fn with_additions(laid: &str) -> String {
     )
     .replace(
       "handouts.at bigint NO , ",
-      "handouts.at bigint NO , holder_reaches.held_by text NO , holder_reaches.kind text NO , \
-       holder_reaches.account_key text NO , holder_reaches.agent_key text YES , \
+      "handouts.at bigint NO , handouts.hand_key text YES , holder_reaches.held_by text NO , \
+       holder_reaches.kind text NO , holder_reaches.account_key text NO , holder_reaches.agent_key text YES , \
        holder_reaches.declared_at bigint NO , ",
     )
     .replace(
@@ -141,6 +142,11 @@ fn with_additions(laid: &str) -> String {
       &format!("{HOLIDAY_INDEXES}, CREATE UNIQUE INDEX layers_brain_id_name_key"),
     ) + ", " + TENDING_INDEXES;
   added
+    .replace("memories.id bigint", &format!("{LEFTOVERS}, memories.id bigint"))
+    .replace(
+      "CREATE UNIQUE INDEX layers_pkey ON public.layers USING btree (id)",
+      &format!("CREATE UNIQUE INDEX layers_pkey ON public.layers USING btree (id), {LEFTOVERS_INDEX}"),
+    )
     .replace("memories.recall_condition text YES , ", "")
     .replace("memories.release_condition text YES , ", "")
     .replace(
@@ -155,6 +161,9 @@ fn with_additions(laid: &str) -> String {
     )
 }
 
+const LEFTOVERS: &str = "leftovers.brain_id bigint NO , leftovers.session_key text NO , leftovers.lineage_id bigint NO , leftovers.from_char bigint NO , leftovers.memory_id bigint NO , leftovers.piece_keys ARRAY NO '{}'::text[], leftovers.place bigint NO ";
+const LEFTOVERS_INDEX: &str =
+  "CREATE UNIQUE INDEX leftovers_pkey ON public.leftovers USING btree (brain_id, session_key, lineage_id)";
 // The columns and indexes of the tables the asks, the schedules, the held back orders and the held back signals migrations make, as `shape` writes them.
 const ASKS: &str = "asks.id bigint NO , asks.brain_id bigint NO , asks.at bigint NO , asks.words text NO , asks.moment text NO 'step'::text, asks.subject_ids ARRAY NO , asks.only_part text YES , asks.session_key text NO , asks.model text YES , asks.vectors ARRAY YES , asks.needed ARRAY NO '{}'::bigint[], asks.passed ARRAY NO '{}'::bigint[], asks.handed ARRAY NO , asks.waiting ARRAY YES , asks.complete boolean NO false, asks.checked_at bigint YES , asks.verified ARRAY NO '{}'::bigint[]";
 const ORDER_VERDICTS: &str = "order_verdicts.first_id bigint NO , order_verdicts.second_id bigint NO , order_verdicts.verdict text NO ";

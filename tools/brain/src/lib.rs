@@ -361,22 +361,44 @@ async fn shared_liked(
   liked.into_iter().flatten().collect()
 }
 
-/// The agent's own recall block with each partner's shared recall under a line naming it. The partners split a
-/// third of the budget the own recall ran under.
+/// The fewest characters of a bound a partner is asked under: in less, its rows would come in slivers.
+const PARTNER_CHARS: i64 = 1_000;
+
+/// A text's length as the brain's bound counts it.
+fn units(text: &str) -> i64 {
+  i64::try_from(text.encode_utf16().count()).unwrap_or(i64::MAX)
+}
+
+/// The agent's own recall block with each partner's shared recall under a line naming it, and whether the bound
+/// left anything for later. The partners split a third of the budget the own recall ran under, and equally what
+/// the own block and their headings leave of a bound.
 async fn with_shared(
   client: &BrainClient,
   reader: i64,
   shared: &[(String, i64)],
   ask: &RecallAsk,
   own: &Recall,
-) -> String {
-  let share = own.budget_tokens / 3 / i64::try_from(shared.len().max(1)).unwrap_or(i64::MAX);
+) -> (String, bool) {
+  let partners = i64::try_from(shared.len().max(1)).unwrap_or(i64::MAX);
+  let share = own.budget_tokens / 3 / partners;
   let mut blocks = vec![own.block.clone()];
+  let mut more = own.more;
+  let heading = |name: &str| format!("Shared memories of {name}:\n");
+  let chars = ask.max_chars.map(|max| {
+    let headings: i64 = shared.iter().map(|(name, _)| units(&heading(name)) + units("\n\n")).sum();
+    (max - ask.spare_chars.unwrap_or(0) - units(&own.block) - headings) / partners
+  });
+  let full = chars.is_some_and(|chars| chars < PARTNER_CHARS);
+  more |= full && !shared.is_empty();
 
-  if share > 0 {
+  if share > 0 && !full {
     let asked = SharedRecallAsk {
       ask: RecallAsk {
         budget_tokens: Some(share),
+        max_chars: chars,
+        spare_chars: None,
+        // The own recall took back every mark of the session, the partners' rows' among them.
+        unreached: vec![],
         ..ask.clone()
       },
       reader_brain_id: reader,
@@ -385,16 +407,20 @@ async fn with_shared(
       let asked = &asked;
       async move {
         let recall = client.shared_recall(*brain, asked).await.ok()?;
-        (!recall.block.is_empty()).then(|| format!("Shared memories of {name}:\n{}", recall.block))
+        let block = (!recall.block.is_empty()).then(|| format!("{}{}", heading(name), recall.block));
+        Some((block, recall.more))
       }
     }))
     .await;
 
-    blocks.extend(recalled.into_iter().flatten());
+    for (block, left) in recalled.into_iter().flatten() {
+      blocks.extend(block);
+      more |= left;
+    }
   }
 
   blocks.retain(|block| !block.is_empty());
-  blocks.join("\n\n")
+  (blocks.join("\n\n"), more)
 }
 
 fn string(arguments: &Value, name: &str) -> Option<String> {
@@ -809,6 +835,10 @@ pub async fn answer(handed: Handed) -> Result<Answer, String> {
         subjects: subjects(arguments, "subjects"),
         concepts: strings(arguments, "concepts"),
         session_key: session_key_of(session),
+        max_chars: integer(arguments, "max_chars"),
+        spare_chars: integer(arguments, "spare_chars"),
+        hand_key: string(arguments, "hand_key"),
+        unreached: strings(arguments, "unreached"),
         step,
         moment: match string(arguments, "moment").as_deref() {
           None => None,
@@ -835,8 +865,9 @@ pub async fn answer(handed: Handed) -> Result<Answer, String> {
       );
       match own {
         Ok(own) => {
-          let block = with_shared(&client, brain, &partners, &ask, &own).await;
-          let mut answered = json!({ "block": block, "chosen": own.chosen });
+          let (block, more) = with_shared(&client, brain, &partners, &ask, &own).await;
+          let mut answered =
+            json!({ "block": block, "chosen": own.chosen, "recorded": own.recorded, "more": more });
           if !own.ending.is_empty() {
             answered["ending"] = json!(own.ending);
           }

@@ -315,3 +315,26 @@ async fn a_shared_recall_leaves_the_brain_read_as_it_was_and_marks_under_the_rea
     404
   );
 }
+
+#[tokio::test]
+async fn a_partners_row_that_never_arrived_is_taken_back_by_the_own_ask_and_shared_again() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let brain = brain_of(client, "agent-a").await;
+  let reader = brain_of(client, "agent-b").await;
+  let row = added(client, brain, memory("note", "The kiln is for sale.", &[], &[])).await;
+
+  let mut asked = turn(reader, None, "kiln", Some("s1"));
+  asked.ask.max_chars = Some(1_000);
+  asked.ask.hand_key = Some("a".to_owned());
+  assert_eq!(chosen(&client.shared_recall(brain, &asked).await.unwrap()), [row]);
+
+  let own = RecallAsk {
+    unreached: vec!["a".to_owned()],
+    words: "weather".to_owned(),
+    ..asked.ask.clone()
+  };
+  assert!(client.recall(reader, &own).await.unwrap().chosen.is_empty());
+  asked.ask.words = "weather".to_owned();
+  assert_eq!(chosen(&client.shared_recall(brain, &asked).await.unwrap()), [row]);
+}

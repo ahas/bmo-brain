@@ -69,6 +69,34 @@
       ],
       "description": "The instructions alone, or the other memories alone."
     },
+    "max_chars": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "The most characters the block takes, in UTF-16 units; what it leaves out comes at the next recall."
+    },
+    "spare_chars": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Of max_chars, what only the rules of a named room may take."
+    },
+    "hand_key": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Your name for this answer, to take it back by should it not arrive."
+    },
+    "unreached": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The hand_key of each earlier answer that never arrived: its memories are handed again."
+    },
     "explain": {
       "type": [
         "boolean",

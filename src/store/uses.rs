@@ -13,17 +13,19 @@ pub(crate) async fn mark(
   brain_id: i64,
   session: &str,
   memory_ids: &[i64],
+  hand_key: Option<&str>,
   at: i64,
 ) -> Held<()> {
   given("sessionKey", session)?;
   sqlx::query(
-    "INSERT INTO handouts (brain_id, session_key, memory_id, at) \
-     SELECT $1, $2, id, $4 FROM UNNEST($3::bigint[]) AS id ORDER BY id ON CONFLICT DO NOTHING",
+    "INSERT INTO handouts (brain_id, session_key, memory_id, at, hand_key) \
+     SELECT $1, $2, id, $4, $5 FROM UNNEST($3::bigint[]) AS id ORDER BY id ON CONFLICT DO NOTHING",
   )
   .bind(brain_id)
   .bind(session)
   .bind(memory_ids)
   .bind(at)
+  .bind(hand_key)
   .execute(&mut *conn)
   .await?;
   Ok(())
@@ -40,7 +42,8 @@ impl Store {
     let at = body.at.unwrap_or_else(now);
     let mut tx = self.begin().await?;
     brain_of(&mut tx, brain_id).await?;
-    let count = self.hit(&mut tx, brain_id, &body.memory_ids, body.session_key.as_deref(), at).await?;
+    let session = body.session_key.as_deref().map(|session| (session, None));
+    let count = self.hit(&mut tx, brain_id, &body.memory_ids, session, at).await?;
     self.commit(tx).await?;
     Ok(count)
   }
@@ -52,7 +55,7 @@ impl Store {
     conn: &mut PgConnection,
     brain_id: i64,
     memory_ids: &[i64],
-    session: Option<&str>,
+    session: Option<(&str, Option<&str>)>,
     at: i64,
   ) -> Held<i64> {
     let mut ids = memory_ids.to_vec();
@@ -72,8 +75,8 @@ impl Store {
     .bind(kept)
     .fetch_all(&mut *conn)
     .await?;
-    if let Some(session) = session {
-      mark(conn, brain_id, session, &hit, at).await?;
+    if let Some((session, hand_key)) = session {
+      mark(conn, brain_id, session, &hit, hand_key, at).await?;
     }
     Ok(hit.len() as i64)
   }

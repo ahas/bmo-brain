@@ -68,6 +68,7 @@ fn ask(subjects: Vec<SubjectKey>) -> RecallAsk {
     only: None,
     explain: None,
     moment: None,
+    ..RecallAsk::default()
   }
 }
 

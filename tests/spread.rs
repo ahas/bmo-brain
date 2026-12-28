@@ -39,6 +39,7 @@ fn ask(words: &str, record: bool) -> RecallAsk {
     only: None,
     explain: None,
     moment: None,
+    ..RecallAsk::default()
   }
 }
 

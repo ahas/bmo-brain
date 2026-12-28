@@ -430,7 +430,10 @@ what is being done, each matched to the concept of the same stems), `sessionKey`
 `budgetTokens` (the brain's own where none is given), `record` (true where none is given), `step` (false
 where none is given), `only` (`instructions`: what holders left, `rule` and `situation` rows alone; `memories`:
 everything else), `moment` (`message` or `step`, what the words are, told to the reading that follows; `step`
-where none is given) and `explain` (400 unless `record` is false). It answers
+where none is given), `explain` (400 unless `record` is false), `maxChars` (the most UTF-16 units the block
+takes, at least 1), `spareChars` (of it, what only a named room's rules take; under `maxChars`), `handKey` (the
+caller's name for the answer) and `unreached` (the `handKey`s of answers that never arrived). It answers
+`recorded` (the hand-out stood recorded as the answer left), `more` (the bound left something for a later ask),
 `block`, the text the turn is handed; `chosen`, each `memoryId`, `type`, `part` (`core` or `searched`), `score`
 (its relevance), `vectorSimilarity` (its cosine with the turn's words, or null where it was not among the
 nearest), `activation` (its ACT-R activation, null for a core row), `rerankScore` (the reranker's score of it,
@@ -756,7 +759,9 @@ host's call protocol states.
   turn's room. A list and the likes carry those rows under `shared`, each saying whose it is in `from`. A recall
   asks its own brain first, then each partner's under an equal part of a third of the own answer's
   `budgetTokens`, and puts each partner's block under a line naming it at the end of `block`; `chosen` names the
-  agent's own rows alone. Only this part drops where the data root names no agency or holds no key, agency does
+  agent's own rows alone. Under `max_chars` the partners split equally what the own block and their headings
+  leave of it, `spare_chars` aside; with less than 1,000 characters each, none is asked and `more` is true.
+  Only this part drops where the data root names no agency or holds no key, agency does
   not answer within 1 second or answers anything but the pairs, or a partner's brain cannot be read.
 - **Its entries,** each one call: `brain_episode` (`POST /brains/{brainId}/memories`, type `episode`),
   `brain_similar` (`POST …/similar`), `brain_learn` (`POST …/learnings`, the call's session key),

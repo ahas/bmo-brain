@@ -52,6 +52,20 @@ pub struct RecallAsk {
   /// the answer is told; a step where none is given.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub moment: Option<Moment>,
+  /// The most characters the block takes, counted in UTF-16 units; no bound where none is given. What it
+  /// leaves out waits for the session's next ask.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub max_chars: Option<i64>,
+  /// Of `maxChars`, what only the rules of a named room may take.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub spare_chars: Option<i64>,
+  /// The caller's name for this answer, kept on the marks it leaves.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub hand_key: Option<String>,
+  /// The `handKey` of each earlier answer that never arrived: its marks are taken back and its rows handed
+  /// again.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub unreached: Vec<String>,
 }
 
 /// What a recall's words are.
@@ -150,6 +164,12 @@ pub struct Recall {
   pub ending: Vec<i64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub explain: Option<Explained>,
+  /// Whether this answer's hand-out stood recorded as it left.
+  #[serde(default)]
+  pub recorded: bool,
+  /// Whether `maxChars` left rows, or a part of one, for a later ask.
+  #[serde(default)]
+  pub more: bool,
 }
 
 /// A session folded or handed off.

@@ -3831,6 +3831,16 @@
               }
             ]
           },
+          "more": {
+            "default": false,
+            "description": "Whether `maxChars` left rows, or a part of one, for a later ask.",
+            "type": "boolean"
+          },
+          "recorded": {
+            "default": false,
+            "description": "Whether this answer's hand-out stood recorded as it left.",
+            "type": "boolean"
+          },
           "tokenCount": {
             "format": "int64",
             "type": "integer"
@@ -3848,7 +3858,9 @@
           "budgetTokens",
           "unconsolidatedImportance",
           "consolidationDue",
-          "ending"
+          "ending",
+          "recorded",
+          "more"
         ],
         "type": "object"
       },
@@ -3875,6 +3887,21 @@
             "description": "Whether the answer says how each row came and which the budget left out; with `record` false alone.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "handKey": {
+            "description": "The caller's name for this answer, kept on the marks it leaves.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxChars": {
+            "description": "The most characters the block takes, counted in UTF-16 units; no bound where none is given. What it\nleaves out waits for the session's next ask.",
+            "format": "int64",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -3932,6 +3959,14 @@
               "null"
             ]
           },
+          "spareChars": {
+            "description": "Of `maxChars`, what only the rules of a named room may take.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "speakers": {
             "default": [],
             "description": "Everyone who spoke this turn.",
@@ -3952,6 +3987,13 @@
             "description": "What the situation is about beside the room and the speakers, such as its item and its repository.",
             "items": {
               "$ref": "#/components/schemas/SubjectKey"
+            },
+            "type": "array"
+          },
+          "unreached": {
+            "description": "The `handKey` of each earlier answer that never arrived: its marks are taken back and its rows handed\nagain.",
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -5603,6 +5645,21 @@
               "null"
             ]
           },
+          "handKey": {
+            "description": "The caller's name for this answer, kept on the marks it leaves.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxChars": {
+            "description": "The most characters the block takes, counted in UTF-16 units; no bound where none is given. What it\nleaves out waits for the session's next ask.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "moment": {
             "anyOf": [
               {
@@ -5662,6 +5719,14 @@
               "null"
             ]
           },
+          "spareChars": {
+            "description": "Of `maxChars`, what only the rules of a named room may take.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "speakers": {
             "default": [],
             "description": "Everyone who spoke this turn.",
@@ -5682,6 +5747,13 @@
             "description": "What the situation is about beside the room and the speakers, such as its item and its repository.",
             "items": {
               "$ref": "#/components/schemas/SubjectKey"
+            },
+            "type": "array"
+          },
+          "unreached": {
+            "description": "The `handKey` of each earlier answer that never arrived: its marks are taken back and its rows handed\nagain.",
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -14374,6 +14446,21 @@
               "null"
             ]
           },
+          "handKey": {
+            "description": "The caller's name for this answer, kept on the marks it leaves.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxChars": {
+            "description": "The most characters the block takes, counted in UTF-16 units; no bound where none is given. What it\nleaves out waits for the session's next ask.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "moment": {
             "anyOf": [
               {
@@ -14428,6 +14515,14 @@
               "null"
             ]
           },
+          "spareChars": {
+            "description": "Of `maxChars`, what only the rules of a named room may take.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "speakers": {
             "default": [],
             "description": "Everyone who spoke this turn.",
@@ -14448,6 +14543,13 @@
             "description": "What the situation is about beside the room and the speakers, such as its item and its repository.",
             "items": {
               "$ref": "#/components/schemas/SubjectKey"
+            },
+            "type": "array"
+          },
+          "unreached": {
+            "description": "The `handKey` of each earlier answer that never arrived: its marks are taken back and its rows handed\nagain.",
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
