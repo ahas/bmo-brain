@@ -516,7 +516,7 @@ is the brain read; `room` is the room's key, left out in no room. Nothing is rec
 |---|---|---|
 | `GET /shared/memories` | `GET /memories` over the shared rows, with `room` beside its filters and `record` ignored | 200, a page; 400 for `asOf`; 404 |
 | `POST /shared/similar` | `POST /similar` over the shared rows, with `room` beside its fields | 200, a list; 400 for `asOf`; 404 |
-| `POST /shared/recall` | `POST /recall` over the shared rows, its `room` read from the ask, with `readerBrainId`, the brain of the agent whose turn it is: the searched part alone, a row already handed to the reader's `sessionKey` left out; with `record` true the rows are marked for that session under the reader, and no row's use is recorded | 200, as `POST /recall` with `released` empty, `unconsolidatedImportance` 0 and `consolidationDue` false; 404 for either brain |
+| `POST /shared/recall` | `POST /recall` over the shared rows, its `room` read from the ask, with `readerBrainId`, the brain of the agent whose turn it is: the searched part alone, a row already handed to the reader's `sessionKey` and a row whose `sourceBrainId` label names the reader's brain left out; with `record` true the rows are marked for that session under the reader, and no row's use is recorded | 200, as `POST /recall` with `released` empty, `unconsolidatedImportance` 0 and `consolidationDue` false; 404 for either brain |
 
 ### Sleep
 
@@ -752,22 +752,28 @@ host's call protocol states.
 - **It reads the run's agent and room** from `env` of the `run.json` in the folder the record's `labels.place`
   names, else from the record's variables: the latter too for a person's send, an unreadable file or a blank
   value. Room `0` is no room. `BMO_BRAIN_AGENT` and `BMO_RUN_NAME` come from the record's variables alone.
-- **It reads the base beside the agent's brain** for `brain_list` and `brain_similar` (`docs/design.md`, 「The
-  layers a reading takes」), unless the record's `BMO_BRAIN_BASE` is `off`, which the session's issuer writes
+- **It reads the base beside the agent's brain** for `brain_list`, `brain_similar` and `brain_recall`
+  (`docs/design.md`, 「The layers a reading takes」), unless the record's `BMO_BRAIN_BASE` is `off`, which the session's issuer writes
   where the delegation chain's `brain.global` resolves false for the person the session acts for. The base's
   answer is the same ask of the base, its live `active` rows alone, less the rows whose `sourceBrainId` label
   names the agent's brain, and stands under `base` beside the agent's own; where no base stands it is empty, and
-  where the base cannot be read the agent's own answer stands alone. Every write stays the agent's own brain's.
+  where the base cannot be read the agent's own answer stands alone. A list and the likes ask the base for the
+  most rows the route answers and cut what is left at the call's `limit`, the route's default where it names
+  none; the list records no use of the base's rows. A recall asks the base's `POST /shared/recall` as it asks a
+  partner's, and puts its block at the end of `block` under `Shared lessons of the platform:`; it asks none
+  with `explain` or `only` `instructions`. Every write stays the agent's own brain's.
 - **It reads the paired agents' brains beside the agent's own** for `brain_list`, `brain_similar` and
   `brain_recall` (`docs/design.md`, 「Shared reading」). On every call it asks agency
   `GET /supervisors/{agent}/memory-shares` under the key above, on this machine's `AGENCY_CONTROL_PORT`, read
   from its own environment, else `env/agency.env` of the data root, else 3220, and reads each agent `reads`
   names: the one brain of the kind `agent` under that name and its `ownerAccount`, over the shared routes, in the
   turn's room. A list and the likes carry those rows under `shared`, each saying whose it is in `from`. A recall
-  asks its own brain first, then each partner's under an equal part of a third of the own answer's
+  asks its own brain first, then each partner's and the base under an equal part of a third of the own answer's
   `budgetTokens`, and puts each partner's block under a line naming it at the end of `block`; `chosen` names the
-  agent's own rows alone. Under `max_chars` the partners split equally what the own block and their headings
-  leave of it, `spare_chars` aside; with less than 1,000 characters each, none is asked and `more` is true.
+  agent's own rows alone. Under `max_chars` the partners and the base split equally what the own block and their
+  headings leave of it, `spare_chars` aside. With less than 1,000 characters each, the base is left unasked and
+  the partners split it anew; where their parts are still under that, none is asked and `more` is true. The base
+  left unasked alone does not make `more` true.
   Only this part drops where the data root names no agency or holds no key, agency does
   not answer within 1 second or answers anything but the pairs, or a partner's brain cannot be read.
 - **Its entries,** each one call: `brain_episode` (`POST /brains/{brainId}/memories`, type `episode`),

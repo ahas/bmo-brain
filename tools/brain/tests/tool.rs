@@ -12,7 +12,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use bmo_brain::api::{Brain, Stopping, router};
 use bmo_brain::store::Store;
-use bmo_brain_client::{BrainClient, MemoriesQuery, NewBrain, RecallAsk, SubjectKey};
+use bmo_brain::store::base::PassOver;
+use bmo_brain_client::{
+  BrainClient, MemoriesQuery, MemoryMove, MemoryStatus, NewBrain, NewNode, NodeLinking, RecallAsk,
+  Relation, Standing, SubjectKey,
+};
 use brain_tool::{ACTOR, ENTRIES};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -745,6 +749,7 @@ async fn a_recall_asked_for_people_answers_them_with_the_step_recall_off_too() {
 struct Served {
   base: String,
   client: BrainClient,
+  store: Store,
   serving: tokio::task::JoinHandle<()>,
   _scratch: Scratch,
 }
@@ -757,7 +762,7 @@ impl Served {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let brain = Brain {
-      store,
+      store: store.clone(),
       token: TOKEN.to_owned(),
       console: None,
       keys: None,
@@ -770,6 +775,7 @@ impl Served {
     Self {
       base,
       client,
+      store,
       serving,
       _scratch: scratch,
     }
@@ -975,7 +981,7 @@ async fn the_executable_writes_an_episode_and_a_learning_into_the_agents_brain()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reading_takes_the_base_in_beside_the_agents_brain_unless_the_record_turns_it_off() {
-  use bmo_brain_client::{BrainKind, Labels, MemoryStatus, NewMemory, Standing};
+  use bmo_brain_client::{BrainKind, Labels, NewMemory};
 
   let served = Served::new().await;
   let own = served
@@ -1064,6 +1070,103 @@ async fn a_reading_takes_the_base_in_beside_the_agents_brain_unless_the_record_t
   let without = called_under(&served, "brain_list", json!({ "words": "formatter" }), off);
   assert_eq!(ids(&without, "base"), Vec::<i64>::new(), "{without}");
   assert_eq!(ids(&without, "memories").len(), 1, "{without}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approved_lesson_of_the_base_is_read_by_every_agent_but_the_one_it_was_raised_from() {
+  let served = Served::new().await;
+  let writer =
+    holding(&served, "account-a", "agent-a", &[("Warm the kiln slowly before firing.", json!([]))]).await;
+  let reader = holding(&served, "account-b", "agent-b", &[]).await;
+  let base = served.store.base_made().await.unwrap();
+  let situation = "Someone asks me to fire the kiln";
+  let source = served.store.base_sift(writer, &PassOver::default(), None).await.unwrap().left.remove(0);
+  let node = NewNode {
+    kind: "situation".to_owned(),
+    text: situation.to_owned(),
+    phrasings: vec![],
+    actor_name: "writer-a".to_owned(),
+    standing: None,
+  };
+  let node = served.client.node_add(writer, &node).await.unwrap().id;
+  let linking = NodeLinking {
+    node_id: node,
+    relation: Relation::Calls,
+    standing: None,
+  };
+  served.client.node_link(writer, source.id, &linking).await.unwrap();
+  let source = served.store.base_sift(writer, &PassOver::default(), None).await.unwrap().left.remove(0);
+  let candidate = served.store.base_raise(base, &source, "model-a", "").await.unwrap().unwrap();
+
+  let job = |agent: &str, run: &str, base: &str| {
+    json!({
+      "holderName": "worker-a",
+      "namespaces": ["bmo"],
+      "capabilities": ["brain.lessons"],
+      "variables": { "BMO_BRAIN_AGENT": agent, "BMO_RUN_NAME": run, "BMO_BRAIN_BASE": base },
+    })
+  };
+  let listed = |agent: &str, arguments: Value| {
+    let answer = called_under(&served, "brain_list", arguments, job(agent, "run-list", "on"));
+    texts(&answer, "base")
+  };
+  let recalled = |agent: &str, run: &str, base: &str| {
+    let asked = json!({ "words": "firing the kiln" });
+    let answer = called_under(&served, "brain_recall", asked, job(agent, run, base));
+    answer["structuredContent"]["block"].as_str().unwrap().to_owned()
+  };
+  let by_situation = json!({ "situation": situation });
+  let heading = "Shared lessons of the platform:";
+
+  assert_eq!(listed("agent-b", by_situation.clone()), Vec::<String>::new());
+  assert!(!recalled("agent-b", "run-1", "on").contains(heading));
+
+  let approved = MemoryMove {
+    status: MemoryStatus::Active,
+    at: None,
+    actor_name: "writer-a".to_owned(),
+    reason: None,
+    text: None,
+    standing: Some(Standing::Head),
+  };
+  served.client.memory_move(base, candidate.id, &approved).await.unwrap();
+
+  assert_eq!(listed("agent-b", by_situation.clone()), ["Warm the kiln slowly before firing."]);
+  let block = recalled("agent-b", "run-2", "on");
+  let (_, lessons) = block.split_once(heading).unwrap_or_else(|| panic!("{block}"));
+  assert!(lessons.contains("Warm the kiln slowly"), "{block}");
+
+  assert_eq!(listed("agent-a", by_situation), Vec::<String>::new());
+  let own = recalled("agent-a", "run-3", "on");
+  assert!(own.contains("Warm the kiln slowly") && !own.contains(heading), "{own}");
+  assert!(!recalled("agent-b", "run-4", "off").contains("Warm the kiln"));
+
+  // The reader's own rows stand ahead of the others' in the base and take none of their places.
+  for n in 0..3 {
+    let row = serde_json::from_value(json!({
+      "type": "tip", "text": format!("Glaze the pot evenly, way {n}."), "actorName": "writer-a",
+      "labels": { "sourceBrainId": reader.to_string() }, "standing": "head",
+    }))
+    .unwrap();
+    served.client.memory_add(base, &row).await.unwrap();
+  }
+  let other = serde_json::from_value(json!({
+    "type": "tip", "text": "Glaze the pot after it cools.", "actorName": "writer-a", "standing": "head",
+  }))
+  .unwrap();
+  served.client.memory_add(base, &other).await.unwrap();
+
+  let first = json!({ "words": "Glaze the pot", "order": "id", "limit": 1 });
+  assert_eq!(listed("agent-b", first), ["Glaze the pot after it cools."]);
+  let liked = json!({ "text": "Glaze the pot evenly", "limit": 1 });
+  let liked = called_under(&served, "brain_similar", liked, job("agent-b", "run-5", "on"));
+  assert_eq!(texts(&liked, "base"), ["Glaze the pot after it cools."], "{liked}");
+}
+
+/// The texts of the rows an answer holds under `key`.
+fn texts(answer: &Value, key: &str) -> Vec<String> {
+  let rows = answer["structuredContent"][key].as_array().unwrap_or_else(|| panic!("{answer}"));
+  rows.iter().map(|row| row["text"].as_str().unwrap().to_owned()).collect()
 }
 
 /// A stand-in agency pairing `agent-a` with `agent-b` of account-b; it answers 404 for every other name and keeps
@@ -1277,6 +1380,12 @@ async fn a_block_of_the_agents_and_its_partners_memories_keeps_the_bound_on_char
     let rows: Vec<(&str, Value)> = texts.iter().map(|text| (text.as_str(), json!([]))).collect();
     holding(&served, account, agent, &rows).await;
   }
+  let base = served.store.base_made().await.unwrap();
+  let lesson = serde_json::from_value(json!({
+    "type": "tip", "text": "Platform kiln tip.", "actorName": "tester", "standing": "head",
+  }))
+  .unwrap();
+  served.client.memory_add(base, &lesson).await.unwrap();
 
   let recalled = |max: i64, run: &str| {
     let asked = json!({ "words": "firing the kiln", "max_chars": max, "hand_key": "a" });
@@ -1291,9 +1400,20 @@ async fn a_block_of_the_agents_and_its_partners_memories_keeps_the_bound_on_char
     assert_eq!(answer["more"], json!(true), "{answer}");
     assert_eq!(answer["recorded"], json!(true), "{answer}");
   }
+  // The base gives way to the partner where the bound holds no part for both.
   let roomy = recalled(2_000, "run-3");
   let block = roomy["block"].as_str().unwrap();
   assert!(block.contains("Paired kiln tip") && block.encode_utf16().count() <= 2_000, "{block}");
+  assert!(!block.contains("Platform kiln tip"), "{block}");
+  let wide = recalled(8_000, "run-4");
+  assert!(wide["block"].as_str().unwrap().contains("Platform kiln tip"), "{wide}");
+
+  // With no partner, what the bound leaves unasked of the base is nothing left for later.
+  let alone = json!({ "words": "firing the kiln", "max_chars": 900, "hand_key": "a" });
+  let alone = called_under(&served, "brain_recall", alone, root.session("agent-b", "run-5"));
+  let alone = &alone["structuredContent"];
+  assert!(!alone["block"].as_str().unwrap().contains("Platform kiln tip"), "{alone}");
+  assert_eq!(alone["more"], json!(false), "{alone}");
   serving.abort();
 }
 

@@ -72,8 +72,10 @@ its situation alone.
 - `bmo/brain_similar` takes `text` (required), `subjects`, `limit` (1 to 50; default: 10). It answers `memories`
   (each `id`, `type`, `text`, `importance`, `subjects`, `validFrom`, `status`, `fixed`), `nodes` (the nodes of
   your brain near it), `base` and `shared`.
-- `base` holds the platform's shared tips and checks the same ask finds. Follow them as your own, and never name
-  one under `confirms`, `strengthens`, `replaces` or `memory_ids`: you write your own brain alone.
+- `base` holds the platform's shared lessons the same ask finds, none raised from your own brain; a recall puts
+  them at the end of `block`, under `Shared lessons of the platform:`, leaving out what this session was already
+  handed even without `step`. Follow them as your own, and never name one under `confirms`, `strengthens`,
+  `replaces` or `memory_ids`: you write your own brain alone.
 - `shared` holds what the same ask finds in the memories of the agents you are paired with to share, each row's
   `from` naming whose it is; a recall puts theirs at the end of `block`, under `Shared memories of <name>:`,
   leaving out what this session was already handed even without `step`.

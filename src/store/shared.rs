@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use sqlx::PgConnection;
 
 use super::Held;
+use super::base::SOURCE_BRAIN_LABEL;
 
 /// The types never handed across: who the agent is, what it lived through and what was granted to or owed by it
 /// alone.
@@ -44,13 +45,23 @@ pub(crate) fn condition(placeholder: &str) -> String {
   format!("{}{placeholder}{TAIL}", head())
 }
 
-/// The rows of a brain a shared reading in this room may stand on.
-pub(crate) async fn allowed(conn: &mut PgConnection, brain_id: i64, room: &str) -> Held<BTreeSet<i64>> {
-  let ids: Vec<i64> =
-    sqlx::query_scalar(&format!("SELECT id FROM memories WHERE brain_id = $1 AND {}", condition("$2")))
-      .bind(brain_id)
-      .bind(room)
-      .fetch_all(&mut *conn)
-      .await?;
+/// The rows of a brain a shared reading in this room may stand on for the agent of `reader`, less those raised
+/// from that brain, which holds their sources.
+pub(crate) async fn allowed(
+  conn: &mut PgConnection,
+  brain_id: i64,
+  reader: i64,
+  room: &str,
+) -> Held<BTreeSet<i64>> {
+  let ids: Vec<i64> = sqlx::query_scalar(&format!(
+    "SELECT id FROM memories WHERE brain_id = $1 AND {} AND labels->>$3 IS DISTINCT FROM $4",
+    condition("$2")
+  ))
+  .bind(brain_id)
+  .bind(room)
+  .bind(SOURCE_BRAIN_LABEL)
+  .bind(reader.to_string())
+  .fetch_all(&mut *conn)
+  .await?;
   Ok(ids.into_iter().collect())
 }

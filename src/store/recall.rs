@@ -705,9 +705,10 @@ impl Store {
 
     // What a shared reading may stand on, its room read off the ask: this brain may hold no subject for it.
     let allowed = match reader {
-      Some(_) => {
+      Some(reader) => {
         let room = ask.room.as_ref().filter(|room| room.kind == "room");
-        Some(shared::allowed(&mut tx, brain_id, room.map_or("", |room| room.key.as_str())).await?)
+        let room = room.map_or("", |room| room.key.as_str());
+        Some(shared::allowed(&mut tx, brain_id, reader, room).await?)
       }
       None => None,
     };

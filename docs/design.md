@@ -1039,6 +1039,8 @@ layers, above every company, and it is an org brain like any other, with no stor
   source's brain and memory named in its labels, and the source stays as it was in its own brain. A caller
   reading the base for the brain a memory was raised from leaves that memory out, since the agent already
   holds its source.
+- **A turn's recall hands it too.** A caller asks the base's shared recall beside the agent's own (「Shared
+  reading」), so a lesson reaches an agent that did not look it up.
 
 ## What a holder leaves
 
@@ -1132,6 +1134,8 @@ the brain decides what of it is handed. Nothing is merged or copied, and each ag
 - **A row bound to a room stays in that room.** A row is bound by a `room` subject or by a label holding a
   room's number (`room`, `chat_id`, `path`, `scope`). It is handed only to a reading in that room, and a row
   that names a second room to none; a reading in no room is handed the rows bound to none.
+- **A recall hands no row back to its source:** a row whose `sourceBrainId` label names the reader's brain is
+  left out.
 - **The routes are its own** (`docs/boundary-api.md`, 「Shared reading」): a list, the likes of a candidate and a
   recall. The recall is the searched part alone, with no core, nothing owed, no replaced value and no ending
   named, and the session's opening hides nothing, the reader having written none of it.
