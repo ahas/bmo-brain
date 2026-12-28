@@ -677,7 +677,11 @@ root holds one. A deployment runs it after the service is up.
 
 `bmo-brain --config <file> base candidates --from <brainId> [--pass-over-types <types>] [--pass-over-keys
 <prefixes>] [--limit <n>] [--dry-run]` reads the database the configuration names, not the routes, and raises the
-candidates of the base from the source brain named (`docs/design.md`, 「Raising a memory to the base」).
+candidates of the base from the source brain named (`docs/design.md`, 「Raising a memory to the base」). The
+service does the same over every agent's brain at its start and every half hour, and `GET /base/review` answers
+how its last pass came out: `running`, `endedAt` (null before the first pass ends), `waiting` (memories without a
+verdict), `candidates` (waiting on a decision), `stopped` (`no-classifier`, `no-answer`, `full` or null) and
+`error`.
 
 - **What it reads:** the source's live `tip`, `check` and `knowledge` memories. A memory is passed over where
   the design says it is bound or already answered (「Raising a memory to the base」), where it links a subject of
@@ -686,7 +690,8 @@ candidates of the base from the source brain named (`docs/design.md`, 「Raising
   `--limit` takes that many, the ones never asked first and then the oldest.
 - **What it asks:** each memory left goes to the classifier (「Configuration」) as one chat completion, the
   question in the system message and the memory's type, words, situations and matters as the user's, and is a
-  candidate where the answer's first word is `yes`. An ask that fails, or an answer that is neither yes nor no,
+  candidate where the answer's first word is `yes`. An ask is waited for 120 seconds, and three left unanswered
+  one after another end the run. An ask that fails, or an answer that is neither yes nor no,
   leaves the memory unjudged, counted, for a later run. Without a classifier, nothing is judged and every memory
   left is counted as unjudged.
 - **What it writes:** the base where none stands, kind `org`, both keys `platform`, named `base`; each

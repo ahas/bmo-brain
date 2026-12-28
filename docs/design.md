@@ -1143,9 +1143,9 @@ the brain decides what of it is handed. Nothing is merged or copied, and each ag
 The base is filled from what agents have already learned, one memory at a time and never on its own: an
 administrator reviews each candidate and decides it.
 
-- **The candidates come from one source brain** the administrator names, and are its live `tip`, `check` and
-  `knowledge` memories. Every other type stands apart from the start: a person, a room, a conversation, an
-  episode and a persona piece are never candidates.
+- **The candidates come from agents' brains:** the service passes over every one, and the command takes the one
+  the administrator names. They are the live `tip`, `check` and `knowledge` memories. Every other type stands
+  apart from the start: a person, a room, a conversation, an episode and a persona piece are never candidates.
 - **Sifted first.** A memory is passed over where it is bound to its writer: about a subject of type `person`
   or `room`, or of type `repository`, `project`, `item`, `host`, `machine`, `space`, `unit`, `org`,
   `organization` or `agent`; left by a holder; a person's own word (the label `source` `owner` or `told`); or
@@ -1171,6 +1171,12 @@ administrator reviews each candidate and decides it.
   with the reason `dropped` first, then the candidate moved to `invalidated` with the same reason, so it is read
   nowhere. Every move into the base carries the standing `head` (「Org brains」). Nothing is deleted, and each
   decision is a status move the history keeps.
+- **The service passes on its own** at its start and every half hour. A pass asks about at most 100 memories
+  over all the brains, those never asked first, raises none past 50 candidates waiting on a decision, and ends
+  its asking at three asks in a row the model leaves unanswered; a later pass goes on. With no model named it
+  asks nothing and counts what waits.
+- **The review says how the last pass came out** (`GET /base/review`): when it ended, the memories still without
+  a verdict, the candidates waiting, and why it stopped short where it did.
 - **The command** is `bmo-brain --config <file> base candidates` (`docs/boundary-api.md`, 「Raising candidates」);
   with `--dry-run` it prints what it would come to and writes nothing.
 
@@ -1346,12 +1352,14 @@ a `pending` row does not ring, and an org brain takes none.
   the signals nothing reads, brings every brain it holds up to the database, deletes the noted changes none of
   them can still need, and wakes its embedder, which another process's write does not reach. The promises that
   fall due are told on a clock of their own (「Schedules」).
+- **The base's candidates,** at its start and every half hour: each agent's brain is sifted and what is left is
+  judged and raised (「Raising a memory to the base」).
 - **One unit is called:** the receiver, to wake an agent for a promise and to ask a person's private room. The
   models its configuration names are asked over the gateway, to embed, to rerank, to read an answered ask's
-  rows (「Recall」) and, in a tending a caller asked for, to tie, merge and check (「Tending」); what it holds is
-  written by its callers and by that tending. Two of its commands reach out besides, each an act of its
-  deployment or its administrator rather than of the service: the chain declaration (「The layers a reading
-  takes」) and the candidates of the base (「Raising a memory to the base」).
+  rows (「Recall」), to judge the base's candidates and, in a tending a caller asked for, to tie, merge and check
+  (「Tending」); what it holds is written by its callers, that tending and the pending candidates of the base. One
+  of its commands reaches out besides, an act of its deployment rather than of the service: the chain
+  declaration (「The layers a reading takes」).
 
 A promise is the brain's. Running a command that checks something, and watching it, are not: a wait is a tool
 run outside the brain, which holds what it waits for itself.

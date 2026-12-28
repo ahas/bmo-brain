@@ -196,6 +196,7 @@ async fn serve(config: &Config) -> Result<(), String> {
     wait: receiver::WAIT,
   });
   let waker = waker::stand(store.clone(), receiver);
+  let reviewer = bmo_brain::base::stand(store.clone());
   let console = config.console.as_ref().map(|console| {
     let folder = console.bundle.clone().or_else(bundle_beside_binary).unwrap_or_default();
     Console::over(console.token.clone(), &folder, console.calls.clone())
@@ -234,6 +235,7 @@ async fn serve(config: &Config) -> Result<(), String> {
     .map_err(|why| why.to_string());
   clock.abort();
   waker.abort();
+  reviewer.abort();
   embedder.abort();
   if let Some(declaring) = declaring {
     declaring.abort();

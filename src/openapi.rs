@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use bmo_app_mcp::McpTool;
 use bmo_app_openapi::{generator, query};
+use bmo_brain_client::BaseReview;
 use bmo_brain_client::{AddressedPerson, OrgUnitQuery, RemovalCounts, Removed};
 use bmo_brain_client::{
   Anchor, AnchorBody, AnchorRemoved, Brain, BrainsQuery, Confirmations, ErrorCode, Event, EventsQuery,
@@ -1030,6 +1031,15 @@ fn brain_routes(g: &mut SchemaGenerator) -> Vec<Route> {
       parameters: brain(g),
       answers: vec![(200, json_answer::<Tending>(g))],
       codes: vec![BadRequest, NotFound],
+      ..Default::default()
+    },
+    Route {
+      method: "get",
+      path: "/base/review",
+      id: "readBaseReview",
+      tag: "writing",
+      summary: "How the latest pass for the base's candidates came out, and how many wait on a decision.",
+      answers: vec![(200, json_answer::<BaseReview>(g))],
       ..Default::default()
     },
     Route {

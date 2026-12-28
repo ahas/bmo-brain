@@ -54,7 +54,7 @@ file = "install/inputs/brain.reranker-model"
 default = "reranker"
 
 # The name the chat model the base's candidates are judged by is registered under in the LLM gateway
-# (docs/boundary-api.md, 「Raising candidates」); only the administrator's command asks it.
+# (docs/boundary-api.md, 「Raising candidates」); the service's passes and the administrator's command ask it.
 [[input]]
 name = "brain.classifier-model"
 what = "The name a chat model is registered under in agency's LLM gateway, as the gateway's model list shows it, which judges whether a memory fits any agent before it becomes a candidate of the base; leave the default where none is chosen yet."

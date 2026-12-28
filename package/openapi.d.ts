@@ -56,6 +56,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/base/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How the latest pass for the base's candidates came out, and how many wait on a decision. */
+        get: operations["readBaseReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/brains": {
         parameters: {
             query?: never;
@@ -1176,6 +1193,32 @@ export interface components {
         };
         /** @description Whom a reading of an org brain is for. */
         Audience: "internal" | "external";
+        /** @description The latest pass for the base, and the candidates waiting now. */
+        BaseReview: {
+            /**
+             * Format: int64
+             * @description The candidates waiting on a decision.
+             */
+            candidates: number;
+            /**
+             * Format: int64
+             * @description When the last pass ended; null before the first one has.
+             */
+            endedAt: number | null;
+            /** @description The last pass's failure, where one failed. */
+            error: string | null;
+            /** @description Whether a pass is going. */
+            running: boolean;
+            /** @description Why the last pass stopped short, where it did. */
+            stopped: components["schemas"]["BaseStopped"] | null;
+            /**
+             * Format: int64
+             * @description The memories the last pass left without a verdict.
+             */
+            waiting: number;
+        };
+        /** @description Why a pass left memories unasked or unanswered. */
+        BaseStopped: "no-classifier" | "no-answer" | "full";
         /**
          * @description A brain: one agent's long-term memory, keyed by the account that owns it and the agent it belongs to, or
          *     one unit's of an organisation, keyed by the company and the unit.
@@ -4311,6 +4354,28 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    readBaseReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaseReview"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };

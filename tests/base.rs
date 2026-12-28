@@ -10,12 +10,12 @@ use crate::support;
 
 use axum::Json;
 use axum::routing::post;
-use bmo_brain::base::{ClassifierConfig, Judgement, Run, raise, read_answer};
+use bmo_brain::base::{ClassifierConfig, Judgement, Run, pass, raise, read_answer};
 use bmo_brain::chain::{GLOBAL, ORGANISATION, declaration};
 use bmo_brain::store::base::{BASE_KEY, PassOver};
 use bmo_brain_client::{
-  BrainClient, BrainKind, BrainsQuery, Declaration, DeclaredMemory, Labels, MemoriesQuery, Memory,
-  MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion, NewBrain, NewMemory, NewNode, NodeLinking,
+  BaseStopped, BrainClient, BrainKind, BrainsQuery, Declaration, DeclaredMemory, Labels, MemoriesQuery,
+  Memory, MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion, NewBrain, NewMemory, NewNode, NodeLinking,
   Relation, Standing, SubjectKey,
 };
 use serde_json::{Value, json};
@@ -35,7 +35,7 @@ fn tip(kind: &str, text: &str, subjects: Vec<SubjectKey>) -> NewMemory {
 type Asked = Arc<Mutex<Vec<String>>>;
 
 /// A classifier standing in for the gateway: no where the words name the made-up company, neither where they say
-/// "unsure", else yes where they hold "anyone" and no otherwise. It takes the gateway's key alone, so the
+/// "unsure", a refusal where they say "down", else yes where they hold "anyone" and no otherwise. It takes the gateway's key alone, so the
 /// brain's own is refused and the file's asked under after it.
 async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, Asked, tokio::task::JoinHandle<()>) {
   let asked = Asked::default();
@@ -46,10 +46,15 @@ async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, Asked, tokio
       if headers.get("authorization").and_then(|value| value.to_str().ok())
         != Some("Bearer the-gateway-key")
       {
-        return Err(axum::http::StatusCode::UNAUTHORIZED);
+        return Err((axum::http::StatusCode::UNAUTHORIZED, Json(Value::Null)));
       }
 
       let words = ask["messages"][1]["content"].as_str().unwrap_or("").to_owned();
+      heard.lock().unwrap().push(words.clone());
+      if words.contains("down") {
+        let refusal = json!({ "error": { "message": "the model is loading" } });
+        return Err((axum::http::StatusCode::SERVICE_UNAVAILABLE, Json(refusal)));
+      }
       let said = if words.contains("Acme Widgets") {
         "No. It names a company."
       } else if words.contains("unsure") {
@@ -59,7 +64,6 @@ async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, Asked, tokio
       } else {
         "No. It is bound."
       };
-      heard.lock().unwrap().push(words);
       Ok(Json(json!({ "choices": [{ "message": { "content": said } }] })))
     }),
   );
@@ -448,6 +452,103 @@ async fn a_source_is_sifted_by_subject_judged_and_raised_as_pending_rows_of_the_
   assert_eq!((again.sifted.refused, again.judged), (1, 0));
   gateway.abort();
   let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test]
+async fn a_classifier_that_keeps_refusing_is_asked_three_times_and_leaves_no_verdict() {
+  let served = Served::new().await;
+  let source = agent_brain(&served.client, "agent-a").await;
+  let judge = Judge::new("refusing").await;
+  for number in 0..5 {
+    let memory = tip("tip", &format!("Lesson {number} while down; anyone may."), vec![]);
+    served.client.memory_add(source, &memory).await.unwrap();
+  }
+
+  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+
+  assert_eq!((came.judged, came.unjudged, came.failures.len()), (0, 5, 3));
+  assert!(came.unanswered.unwrap().ends_with("the model is loading"));
+  let again = raise(&served.store, None, &all_of(source)).await.unwrap();
+  assert_eq!((again.sifted.refused, again.sifted.unread, again.unjudged), (0, 0, 5));
+}
+
+#[tokio::test]
+async fn a_pass_raises_every_agent_s_lessons_up_to_fifty_waiting_and_goes_on_after_a_decision() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let judge = Judge::new("full").await;
+  let store = served.store.clone().classifying(Some(judge.config.clone()));
+  let sources = [agent_brain(client, "agent-a").await, agent_brain(client, "agent-b").await];
+  for source in sources {
+    for number in 0..30 {
+      let memory = tip("tip", &format!("Lesson {number} of {source}; anyone may."), vec![]);
+      client.memory_add(source, &memory).await.unwrap();
+    }
+  }
+
+  pass(&store).await;
+
+  let review = client.base_review().await.unwrap();
+  assert_eq!((review.candidates, review.waiting, review.stopped), (50, 10, Some(BaseStopped::Full)));
+  assert!(review.ended_at.is_some() && !review.running);
+  let base = store.base_id().await.unwrap().unwrap();
+  let all = MemoriesQuery {
+    status: Some("pending".to_owned()),
+    limit: Some(100),
+    ..MemoriesQuery::default()
+  };
+  let raised = client.memories(base, &all).await.unwrap().items;
+  for source in sources {
+    let from = source.to_string();
+    assert!(raised.iter().any(|memory| memory.labels.get("sourceBrainId") == Some(&from)));
+  }
+  judge.asked.lock().unwrap().clear();
+  pass(&store).await;
+  assert!(judge.asked.lock().unwrap().is_empty());
+
+  moved(client, base, raised[0].id, MemoryStatus::Invalidated, Some("kept-in-source")).await;
+  pass(&store).await;
+
+  let review = client.base_review().await.unwrap();
+  assert_eq!((review.candidates, review.waiting), (50, 9));
+  assert_eq!(judge.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_review_says_why_no_candidate_comes() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let judge = Judge::new("review").await;
+  let store = served.store.clone().classifying(Some(judge.config.clone()));
+  let first = agent_brain(client, "agent-a").await;
+  client.memory_add(first, &tip("tip", "First while down.", vec![])).await.unwrap();
+
+  pass(&served.store).await;
+
+  let review = client.base_review().await.unwrap();
+  assert_eq!(
+    (review.stopped, review.waiting, review.candidates),
+    (Some(BaseStopped::NoClassifier), 1, 0)
+  );
+  assert_eq!(review.error, None);
+
+  pass(&store).await;
+
+  let review = client.base_review().await.unwrap();
+  assert_eq!((review.stopped, review.waiting), (Some(BaseStopped::NoAnswer), 1));
+  assert!(review.error.unwrap().ends_with("the model is loading"));
+
+  // The failures are counted across brains, one memory each.
+  for agent in ["agent-b", "agent-c", "agent-d"] {
+    let brain = agent_brain(client, agent).await;
+    let memory = tip("tip", &format!("Of {agent} while down."), vec![]);
+    client.memory_add(brain, &memory).await.unwrap();
+  }
+  judge.asked.lock().unwrap().clear();
+  pass(&store).await;
+  let review = client.base_review().await.unwrap();
+  assert_eq!((review.stopped, review.waiting), (Some(BaseStopped::NoAnswer), 4));
+  assert_eq!(judge.asked.lock().unwrap().len(), 3);
 }
 
 #[test]

@@ -10,14 +10,14 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post, put};
 use bmo_brain_client::{AddressedPerson, BrainKind, OrgUnitQuery, RemovalCounts, Removed};
 use bmo_brain_client::{
-  Brain as BrainMember, BrainsQuery, Confirmations, ConflictCandidate, ConflictsQuery, ConflictsSettled,
-  Consolidated, ConsolidationQuery, ConsolidationState, DuplicateCandidate, DuplicatesQuery, ExportQuery,
-  Fold, Folded, Hits, Injected, Layer, LayerChange, LayersQuery, Learned, Learning, MemoriesQuery, Memory,
-  MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion, MissesQuery, NewBrain, NewLayer, NewMemory,
-  NewNode, NewSubject, NodeLinking, OrgTopic, OrgTopicsQuery, Page, PairsApart, PeopleQuery, PersonaQuery,
-  Phrasing, PhrasingQuery, Recall, RecallAsk, Recorded, Restoration, SearchMiss, SheetQuery, Similar,
-  SimilarAsk, Subject, SubjectChange, SubjectsQuery, TalliesQuery, Tally, Tending, TypeCount, TypesQuery,
-  UnconsolidatedEpisode, UnconsolidatedQuery, UnlinkQuery,
+  BaseReview, Brain as BrainMember, BrainsQuery, Confirmations, ConflictCandidate, ConflictsQuery,
+  ConflictsSettled, Consolidated, ConsolidationQuery, ConsolidationState, DuplicateCandidate,
+  DuplicatesQuery, ExportQuery, Fold, Folded, Hits, Injected, Layer, LayerChange, LayersQuery, Learned,
+  Learning, MemoriesQuery, Memory, MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion, MissesQuery,
+  NewBrain, NewLayer, NewMemory, NewNode, NewSubject, NodeLinking, OrgTopic, OrgTopicsQuery, Page,
+  PairsApart, PeopleQuery, PersonaQuery, Phrasing, PhrasingQuery, Recall, RecallAsk, Recorded, Restoration,
+  SearchMiss, SheetQuery, Similar, SimilarAsk, Subject, SubjectChange, SubjectsQuery, TalliesQuery, Tally,
+  Tending, TypeCount, TypesQuery, UnconsolidatedEpisode, UnconsolidatedQuery, UnlinkQuery,
 };
 use bmo_brain_client::{Declaration, Holder, HoldersQuery, WithdrawalCounts, Withdrawn};
 use bmo_brain_client::{ErrorCode, MemoryFix, PersonJoin, PersonJoined, RoomMove, RoomMoved};
@@ -499,6 +499,10 @@ async fn duplicates_apart(
   Ok(Json(Recorded { recorded_count }))
 }
 
+async fn base_review(State(brain): State<Brain>) -> Answer<Json<BaseReview>> {
+  Ok(Json(crate::base::state(&brain.store).await?))
+}
+
 async fn tend(State(brain): State<Brain>, Key(id): Key<i64>) -> Answer<Json<Tending>> {
   Ok(Json(crate::tending::start(&brain.store, id).await?))
 }
@@ -628,6 +632,7 @@ pub fn routes() -> Router<Brain> {
     .route("/brains/{brainId}/duplicates", get(duplicates))
     .route("/brains/{brainId}/duplicates/apart", post(duplicates_apart))
     .route("/brains/{brainId}/tending", get(tending).post(tend))
+    .route("/base/review", get(base_review))
     .route("/brains/{brainId}/misses", get(misses))
     .route("/brains/{brainId}/persona", get(persona))
     .route("/brains/{brainId}/export", get(export))

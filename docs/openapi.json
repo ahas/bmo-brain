@@ -291,6 +291,80 @@
           }
         ]
       },
+      "BaseReview": {
+        "description": "The latest pass for the base, and the candidates waiting now.",
+        "properties": {
+          "candidates": {
+            "description": "The candidates waiting on a decision.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "endedAt": {
+            "description": "When the last pass ended; null before the first one has.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "The last pass's failure, where one failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "running": {
+            "description": "Whether a pass is going.",
+            "type": "boolean"
+          },
+          "stopped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BaseStopped"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last pass stopped short, where it did."
+          },
+          "waiting": {
+            "description": "The memories the last pass left without a verdict.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running",
+          "endedAt",
+          "waiting",
+          "candidates",
+          "stopped",
+          "error"
+        ],
+        "type": "object"
+      },
+      "BaseStopped": {
+        "description": "Why a pass left memories unasked or unanswered.",
+        "oneOf": [
+          {
+            "const": "no-classifier",
+            "description": "The configuration names no classifier.",
+            "type": "string"
+          },
+          {
+            "const": "no-answer",
+            "description": "The classifier does not answer.",
+            "type": "string"
+          },
+          {
+            "const": "full",
+            "description": "The candidates waiting are as many as a pass raises to.",
+            "type": "string"
+          }
+        ]
+      },
       "Brain": {
         "description": "A brain: one agent's long-term memory, keyed by the account that owns it and the agent it belongs to, or\none unit's of an organisation, keyed by the company and the unit.",
         "properties": {
@@ -7214,6 +7288,38 @@
         "x-codes": [
           "bad-request",
           "holidays-unknown",
+          "unauthorized",
+          "forbidden"
+        ],
+        "x-console": "closed"
+      }
+    },
+    "/base/review": {
+      "get": {
+        "operationId": "readBaseReview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaseReview"
+                }
+              }
+            },
+            "description": "Answered."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "How the latest pass for the base's candidates came out, and how many wait on a decision.",
+        "tags": [
+          "writing"
+        ],
+        "x-codes": [
           "unauthorized",
           "forbidden"
         ],

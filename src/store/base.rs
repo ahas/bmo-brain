@@ -112,6 +112,8 @@ pub struct Sifted {
   pub refused: usize,
   pub passed_over: BTreeMap<String, usize>,
   pub left: Vec<Memory>,
+  /// How many at the end of `left` were asked before and gave an answer that did not read.
+  pub unread: usize,
 }
 
 impl PassOver {
@@ -166,6 +168,34 @@ impl Store {
       })
       .await?;
     Ok(made.id)
+  }
+
+  /// The brains candidates are raised from: every agent's.
+  pub async fn base_sources(&self) -> Held<Vec<i64>> {
+    let mut conn = self.connection().await?;
+    Ok(
+      sqlx::query_scalar("SELECT id FROM brains WHERE kind = $1 ORDER BY id")
+        .bind(BrainKind::Agent.name())
+        .fetch_all(&mut *conn)
+        .await?,
+    )
+  }
+
+  /// The raised candidates waiting on the administrator's decision.
+  pub async fn base_pending(&self) -> Held<usize> {
+    let Some(base) = self.base_id().await? else {
+      return Ok(0);
+    };
+    let mut conn = self.connection().await?;
+    let pending: i64 = sqlx::query_scalar(
+      "SELECT count(*) FROM memories WHERE brain_id = $1 AND status = 'pending' AND NOT node \
+       AND labels->>$2 IS NOT NULL",
+    )
+    .bind(base)
+    .bind(SOURCE_BRAIN_LABEL)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(pending as usize)
   }
 
   /// The source brain's live candidate memories, each passed over where it says so, and the rest left for
@@ -237,6 +267,7 @@ impl Store {
     if let Some(most) = limit {
       sifted.left.truncate(most);
     }
+    sifted.unread = sifted.left.iter().filter(|memory| verdicts.contains_key(&memory.id)).count();
     Ok(sifted)
   }
 

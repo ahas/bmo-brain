@@ -7,6 +7,7 @@ use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::base::BaseReview;
 use crate::tending::Tending;
 use crate::wire::{Event, EventsQuery, Health, Page, RecallReport, RecallReportQuery, WireError};
 use crate::{
@@ -624,6 +625,11 @@ impl BrainClient {
     self
       .answered(self.request(Method::GET, &["brains", &brain_id.to_string(), "tending"]))
       .await
+  }
+
+  /// `GET /base/review`
+  pub async fn base_review(&self) -> Answer<BaseReview> {
+    self.answered(self.request(Method::GET, &["base", "review"])).await
   }
 
   /// `GET /brains/{brainId}/consolidation`

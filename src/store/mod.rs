@@ -137,6 +137,8 @@ pub struct Store {
   pub(crate) scheduling: std::sync::Arc<schedules::Scheduling>,
   /// The brains a tending is running over.
   pub(crate) tending: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<i64>>>,
+  /// How the last pass over the brains for the base came out.
+  pub(crate) base_review: std::sync::Arc<std::sync::Mutex<bmo_brain_client::BaseReview>>,
   moved: watch::Sender<u64>,
 }
 
@@ -163,6 +165,7 @@ impl Store {
       measuring: false,
       scheduling: std::sync::Arc::default(),
       tending: std::sync::Arc::default(),
+      base_review: std::sync::Arc::default(),
       moved: watch::Sender::new(0),
     }
   }

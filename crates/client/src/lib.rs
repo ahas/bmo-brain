@@ -2,6 +2,7 @@
 //! API as a Rust type, and `BrainClient`, one method for each route. The service's OpenAPI document is
 //! generated from these types.
 
+mod base;
 mod brains;
 mod client;
 mod holders;
@@ -13,6 +14,7 @@ mod schedule;
 mod tending;
 mod wire;
 
+pub use base::{BaseReview, BaseStopped};
 pub use brains::{
   Audience, Brain, BrainKind, BrainsQuery, ExportQuery, Layer, LayerChange, LayersQuery, NewBrain,
   NewLayer, NewSubject, OrgTopic, OrgTopicsQuery, Standing, Subject, SubjectChange, SubjectKey,
