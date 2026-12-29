@@ -136,7 +136,7 @@
             </li>
           </MovingList>
         </section>
-        <p v-if="subjectGroups.length === 0 && !busy.subjects && !more.subjects" class="p-4 text-sm text-muted">{{ t("brain.status.nothing") }}</p>
+        <EmptyState v-if="subjectGroups.length === 0 && !busy.subjects && !more.subjects" :text="t('brain.status.nothing')" class="p-4" />
         <NextPageFoot
           :more="more.subjects"
           :next="() => next('subjects')"
@@ -164,7 +164,7 @@
             </button>
           </li>
         </MovingList>
-        <p v-if="types.length === 0 && !busy.types && !more.types" class="p-4 text-sm text-muted">{{ t("brain.status.nothing") }}</p>
+        <EmptyState v-if="types.length === 0 && !busy.types && !more.types" :text="t('brain.status.nothing')" class="p-4" />
         <NextPageFoot
           :more="more.types"
           :next="() => next('types')"

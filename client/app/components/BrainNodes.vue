@@ -10,7 +10,7 @@
     <p v-else-if="failure" class="p-4 text-sm text-error">{{ failure }}</p>
 
     <div v-else-if="nodeId === null" class="min-h-0 flex-1 overflow-y-auto pb-(--bmo-create-room)">
-      <p v-if="shown.length === 0" class="p-6 text-center text-sm text-muted">{{ t("brain.node.none") }}</p>
+      <EmptyState v-if="shown.length === 0" :text="t('brain.node.none')" class="p-6" />
       <MovingList v-else tag="ul" class="flex flex-col" data-nodes>
         <li v-for="node in shown" :key="node.id">
           <button type="button" class="flex w-full items-center gap-2 border-b border-default px-3 py-2 text-start hover:bg-elevated active:bg-accented" @click="emit('node', node.id)">
@@ -51,10 +51,9 @@
             </form>
           </section>
 
-          <section class="flex flex-col gap-2">
+          <section v-if="memories.length > 0" class="flex flex-col gap-2">
             <h3 class="text-sm text-muted">{{ t("brain.node.memories") }}</h3>
-            <p v-if="memories.length === 0" class="text-sm text-muted">{{ t("brain.node.untied") }}</p>
-            <ul v-else class="flex flex-col divide-y divide-default" data-node-memories>
+            <ul class="flex flex-col divide-y divide-default" data-node-memories>
               <li v-for="memory in memories" :key="memory.id">
                 <button type="button" class="flex w-full items-start gap-2 py-2 text-start hover:bg-elevated active:bg-accented" @click="emit('open', memory.id)">
                   <span class="line-clamp-3 min-w-0 flex-1 text-sm">{{ reader.shown(memory.text) }}</span>

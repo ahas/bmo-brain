@@ -14,7 +14,7 @@
       </template>
     </BrainHeading>
 
-    <p v-if="current === undefined && layer !== 'unfiled'" class="p-6 text-center text-sm text-muted">{{ t("brain.status.no_layers") }}</p>
+    <EmptyState v-if="current === undefined && layer !== 'unfiled'" :text="t('brain.status.no_layers')" class="p-6" />
     <div v-else ref="scroller" class="min-h-0 flex-1 overflow-y-auto pb-(--bmo-create-room)">
       <div v-if="current?.description" class="border-b border-default px-4 py-2 text-sm text-muted">{{ current.description }}</div>
 
@@ -56,7 +56,7 @@
             </div>
           </li>
         </ol>
-        <p v-if="pieces.length === 0" class="p-6 text-center text-sm text-muted">{{ t("brain.status.nothing") }}</p>
+        <EmptyState v-if="pieces.length === 0" :text="t('brain.status.nothing')" class="p-6" />
       </template>
     </div>
   </div>

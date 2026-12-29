@@ -15,7 +15,7 @@
       <BrainSleep :brain-id="brainId" :changes="changes" @open="emit('open', $event)" />
       <BrainSheet v-if="subjectId !== null" :brain-id="brainId" :subject-id="subjectId" :name="subjectNames.get(subjectId) ?? ''" :changes="changes" />
       <p v-if="failure" class="p-4 text-sm text-error">{{ failure }}</p>
-      <p v-else-if="memories.length === 0" class="p-6 text-center text-sm text-muted">{{ t("brain.status.nothing") }}</p>
+      <EmptyState v-else-if="memories.length === 0" :text="t('brain.status.nothing')" class="p-6" />
 
       <DataTable
         v-if="!stacked && memories.length > 0"

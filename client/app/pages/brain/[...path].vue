@@ -13,9 +13,7 @@
     </template>
 
     <template #body>
-      <div v-if="brainList !== null && brainList.length === 0" class="p-6 text-center text-sm text-muted">
-        {{ t("brain.status.no_brains") }}
-      </div>
+      <EmptyState v-if="brainList !== null && brainList.length === 0" :text="t('brain.status.no_brains')" class="p-6" />
 
       <div v-else class="flex min-h-0 flex-1 flex-col">
         <ToolBar ref="toolbar" :label="t('brain.label.toolbar')">
