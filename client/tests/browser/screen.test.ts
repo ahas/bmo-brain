@@ -13,7 +13,9 @@ import type { Browser, Locator, Page, Route } from "playwright-core";
 // brain, read and never written. A row a service left, and a fixed row: no edit, no end and no carry that would
 // write it. The screen stands alone on the host under `host/`, and the brain's routes are answered by a stand-in
 // holding an agent's brain, which keeps every write, so what the screen wrote is read back and the screen read again
-// shows it, and the base beside it. A promise's schedule changed on its memory. Skipped where the browser playwright-core pins is not on the machine.
+// shows it, and the base beside it. A promise's schedule changed on its memory. Skipped, saying so, where the
+// Chromium playwright-core pins is not on the machine; installed in client/ by
+// `PLAYWRIGHT_SKIP_BROWSER_GC=1 bun node_modules/playwright-core/cli.js install chromium`.
 
 function browserReady(): boolean {
   try {
@@ -24,6 +26,14 @@ function browserReady(): boolean {
 }
 
 const ready = browserReady();
+
+if (!ready) {
+  console.warn(
+    "Skipping the screen tests: the Chromium playwright-core pins is not installed. In client/, run " +
+      "`PLAYWRIGHT_SKIP_BROWSER_GC=1 bun node_modules/playwright-core/cli.js install chromium`."
+  );
+}
+
 const CLIENT = new URL("../..", import.meta.url).pathname;
 const HOST = new URL("./host", import.meta.url).pathname;
 const RELAY = "/relay/brain";

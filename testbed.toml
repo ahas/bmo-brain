@@ -8,8 +8,13 @@ name = "bmo-brain"
 # bundle under client/, each with a check script of its typecheck and its tests.
 languages = ["cargo", "bun"]
 # A fresh tree gets each project's locked packages through the same frozen install its check step runs; the
-# service's console test reads its manifest through client/'s copy of bmo-ui.
-setup = ["cd package && bun install --frozen-lockfile", "cd client && bun install --frozen-lockfile"]
+# service's console test reads its manifest through client/'s copy of bmo-ui. The screen test drives the
+# Chromium client/'s playwright-core pins, installed without removing the builds other repositories use.
+setup = [
+  "cd package && bun install --frozen-lockfile",
+  "cd client && bun install --frozen-lockfile",
+  "cd client && PLAYWRIGHT_SKIP_BROWSER_GC=1 bun node_modules/playwright-core/cli.js install chromium",
+]
 
 # The tests make their own scratch databases on the server, so no template is named.
 [test.database]

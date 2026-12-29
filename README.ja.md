@@ -65,7 +65,9 @@ bun run --cwd client check
 `client/tests/browser/` 以下のコンソールバンドルのテストは、playwright-core を通じて
 実際の Chromium で画面を操作します。画面は `client/tests/browser/host/` 以下の Nuxt ホストに単独で載せられ、
 ブレインのルートにはテスト内のスタンドインが応答します。playwright-core が固定しているブラウザーがマシンに
-なければ、これらのテストはスキップされます。
+なければ、これらのテストはその旨を表示してスキップされます。ブラウザーは `client/` で
+`PLAYWRIGHT_SKIP_BROWSER_GC=1 bun node_modules/playwright-core/cli.js install chromium`
+を実行してインストールします。
 
 ## クライアント
 
