@@ -128,6 +128,14 @@ impl Recollection {
   }
 }
 
+/// Each lineage of `lineages` kept at the greatest cosine seen of it.
+fn most_alike(side: &mut HashMap<i64, f64>, lineages: Vec<i64>, cosine: f64) {
+  for lineage in lineages {
+    let most = side.entry(lineage).or_insert(cosine);
+    *most = most.max(cosine);
+  }
+}
+
 /// The lineages of `column` with each of those in `$2` given way to all of `$3`, each once, in order.
 fn relined(column: &str) -> String {
   format!(
@@ -175,20 +183,17 @@ impl Store {
     let mut recollection = Recollection::default();
     let (ids, cosines) = self.experience.newest.like(brain_id, pieces, self.rules.past_floor);
     if !ids.is_empty() {
-      let rows: Vec<(i64, bool, f64)> = sqlx::query_as(
-        "SELECT judged.lineage, judged.needed, MAX(alike.cosine) FROM UNNEST($2::bigint[], $3::float8[]) \
-         AS alike (id, cosine) JOIN asks ON asks.id = alike.id AND asks.brain_id = $1 CROSS JOIN LATERAL \
-         (SELECT n, TRUE FROM UNNEST(asks.needed) AS n UNION ALL SELECT p, FALSE FROM UNNEST(asks.passed) AS p) \
-         AS judged (lineage, needed) GROUP BY judged.lineage, judged.needed",
-      )
-      .bind(brain_id)
-      .bind(ids)
-      .bind(cosines)
-      .fetch_all(&mut *conn)
-      .await?;
-      for (lineage, needed, cosine) in rows {
-        let side = if needed { &mut recollection.needed } else { &mut recollection.passed };
-        side.insert(lineage, cosine);
+      let asks: Vec<(i64, Vec<i64>, Vec<i64>)> =
+        sqlx::query_as("SELECT id, needed, passed FROM asks WHERE brain_id = $1 AND id = ANY($2)")
+          .bind(brain_id)
+          .bind(&ids)
+          .fetch_all(&mut *conn)
+          .await?;
+      let alike: HashMap<i64, f64> = ids.into_iter().zip(cosines).collect();
+      for (id, needed, passed) in asks {
+        let cosine = alike[&id];
+        most_alike(&mut recollection.needed, needed, cosine);
+        most_alike(&mut recollection.passed, passed, cosine);
       }
     }
     if let Some((id, cosine)) = self.experience.closest_checked(brain_id, pieces, self.rules.past_close) {
@@ -198,11 +203,8 @@ impl Store {
           .bind(brain_id)
           .fetch_all(conn)
           .await?;
-      for lineage in verified {
-        let needed = recollection.needed.entry(lineage).or_insert(cosine);
-        *needed = needed.max(cosine);
-        recollection.verified.insert(lineage);
-      }
+      recollection.verified.extend(&verified);
+      most_alike(&mut recollection.needed, verified, cosine);
     }
     Ok(recollection)
   }
