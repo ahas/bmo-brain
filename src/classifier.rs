@@ -1,28 +1,34 @@
-//! The chat model the configuration names, asked over the gateway's chat route for an answer in JSON.
+//! The reviewer's agent, asked over the gateway's chat route as the model `agent:<name>`, as background work.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bmo_brain_client::HttpClient;
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::base::ClassifierConfig;
 use crate::gateway;
-use crate::store::vectors::says_the_model_is_unknown;
+
+/// How many asks of one run stand at once.
+pub(crate) const AT_ONCE: usize = 4;
+/// The header telling the gateway that an ask is not urgent.
+const BACKGROUND_HEADER: &str = "x-bmo-background";
 
 /// Why an ask came to no answer.
 #[derive(Debug)]
 pub(crate) enum AskFault {
-  /// The gateway answered that it does not know the model the ask names.
-  UnknownModel(String),
+  /// The gateway refused the ask or was not reached, under the code of which.
+  Refused { code: String, why: String },
+  /// An answer came and is of no use.
   Failed(String),
 }
 
 impl std::fmt::Display for AskFault {
   fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Self::UnknownModel(why) | Self::Failed(why) => out.write_str(why),
+      Self::Refused { why, .. } | Self::Failed(why) => out.write_str(why),
     }
   }
 }
@@ -39,11 +45,36 @@ impl From<AskFault> for String {
   }
 }
 
-/// The model and the client that asks it.
-#[derive(Debug)]
+/// The client the agent is asked by, each ask waited for at most `patience`.
+pub(crate) fn client(patience: Duration) -> Result<HttpClient, String> {
+  let background = HeaderMap::from_iter([(
+    reqwest::header::HeaderName::from_static(BACKGROUND_HEADER),
+    HeaderValue::from_static("1"),
+  )]);
+  HttpClient::builder()
+    .no_proxy()
+    .timeout(patience)
+    .default_headers(background)
+    .build()
+    .map_err(|why| format!("no HTTP client: {why}"))
+}
+
+/// The agent asked and the road to it.
+#[derive(Clone, Debug)]
 pub(crate) struct Model {
   http: HttpClient,
-  pub(crate) config: ClassifierConfig,
+  road: ClassifierConfig,
+  pub(crate) agent: String,
+}
+
+// The code of a gateway's refusal where it names one in words, `refused` otherwise.
+fn refusal_code(body: &str) -> String {
+  let read: Value = serde_json::from_str(body).unwrap_or_default();
+  read["error"]["code"]
+    .as_str()
+    .filter(|code| code.starts_with(|first: char| first.is_ascii_lowercase()))
+    .unwrap_or("refused")
+    .to_owned()
 }
 
 /// How many times its ceiling a cut answer is given when it is asked once more.
@@ -59,14 +90,53 @@ fn unfenced(content: &str) -> &str {
 }
 
 impl Model {
-  /// The model asked, each ask waited for at most `patience`.
-  pub(crate) fn new(config: ClassifierConfig, patience: Duration) -> Result<Self, String> {
-    let http = HttpClient::builder()
-      .no_proxy()
-      .timeout(patience)
-      .build()
-      .map_err(|why| format!("no HTTP client: {why}"))?;
-    Ok(Self { http, config })
+  pub(crate) fn new(http: HttpClient, road: ClassifierConfig, agent: &str) -> Self {
+    Self {
+      http,
+      road,
+      agent: agent.to_owned(),
+    }
+  }
+
+  // The body posted to the chat route under the agent's name, and the answer's body.
+  async fn send(&self, mut ask: Value) -> Result<Value, AskFault> {
+    let road = &self.road;
+    let address = gateway::address(&road.address, "/v1/chat/completions");
+    ask["model"] = format!("agent:{}", self.agent).into();
+    ask["chat_template_kwargs"] = json!({ "enable_thinking": false });
+    let unreached = |why| AskFault::Refused {
+      code: "unreachable".to_owned(),
+      why,
+    };
+    let answer = gateway::post(&self.http, &address, road.unit_key.as_deref(), &road.key_file, None, &ask)
+      .await
+      .map_err(unreached)?;
+    let status = answer.status();
+    if !status.is_success() {
+      let body = answer.text().await.unwrap_or_default();
+      return Err(AskFault::Refused {
+        code: refusal_code(&body),
+        why: gateway::refusal(&address, status, gateway::sentence(&body).as_deref()),
+      });
+    }
+    answer
+      .json()
+      .await
+      .map_err(|why| AskFault::Failed(format!("{address}: the answer does not read: {why}")))
+  }
+
+  /// One ask of the words under the system message, answered in words of at most `ceiling` tokens.
+  pub(crate) async fn say(&self, system: &str, words: &str, ceiling: i64) -> Result<String, AskFault> {
+    let body = self
+      .send(json!({
+        "messages": [{ "role": "system", "content": system }, { "role": "user", "content": words }],
+        "max_tokens": ceiling,
+      }))
+      .await?;
+    body["choices"][0]["message"]["content"]
+      .as_str()
+      .map(str::to_owned)
+      .ok_or_else(|| AskFault::Failed("the answer holds no message".to_owned()))
   }
 
   /// One ask of the words, under the system message where one is given, the answer held to `schema` where one is
@@ -79,8 +149,6 @@ impl Model {
     ceiling: i64,
     schema: Option<&Value>,
   ) -> Result<T, AskFault> {
-    let config = &self.config;
-    let address = gateway::address(&config.address, "/v1/chat/completions");
     let system = system.map(|content| json!({ "role": "system", "content": content }));
     let messages: Vec<Value> =
       system.into_iter().chain([json!({ "role": "user", "content": words })]).collect();
@@ -93,32 +161,14 @@ impl Model {
     };
     let mut body = Value::Null;
     for ceiling in [ceiling, ceiling.saturating_mul(WIDER)] {
-      let ask = json!({
-        "model": config.model,
-        "messages": messages,
-        "max_tokens": ceiling,
-        "temperature": 0,
-        "response_format": format,
-        "chat_template_kwargs": { "enable_thinking": false },
-      });
-      let answer =
-        gateway::post(&self.http, &address, config.unit_key.as_deref(), &config.key_file, None, &ask)
-          .await?;
-      let status = answer.status();
-      if !status.is_success() {
-        let said = answer.text().await.unwrap_or_default();
-        let said = gateway::sentence(&said);
-        let why = gateway::refusal(&address, status, said.as_deref());
-        return Err(if status.as_u16() == 400 && said.as_deref().is_some_and(says_the_model_is_unknown) {
-          AskFault::UnknownModel(why)
-        } else {
-          AskFault::Failed(why)
-        });
-      }
-      body = answer
-        .json()
-        .await
-        .map_err(|why| format!("{address}: the answer does not read: {why}"))?;
+      body = self
+        .send(json!({
+          "messages": messages,
+          "max_tokens": ceiling,
+          "temperature": 0,
+          "response_format": format,
+        }))
+        .await?;
       if body["choices"][0]["finish_reason"] != "length" {
         break;
       }
@@ -128,7 +178,7 @@ impl Model {
     }
     let content = body["choices"][0]["message"]["content"]
       .as_str()
-      .ok_or_else(|| format!("{address}: the answer holds no message"))?;
+      .ok_or_else(|| AskFault::Failed("the answer holds no message".to_owned()))?;
     // Read as a value first, where a field a model wrote twice keeps its last instead of failing the answer.
     serde_json::from_str::<Value>(unfenced(content))
       .and_then(serde_json::from_value)

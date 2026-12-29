@@ -56,7 +56,7 @@ const BOUND_ABOUT: [&str; 10] = [
 /// The `source` labels of a person's own words, which stay with the agent that heard them.
 const PERSONS_SOURCES: [&str; 2] = ["owner", "told"];
 
-/// What the classifier said of a memory that made no candidate of it.
+/// What the reviewer said of a memory that made no candidate of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
   /// It does not fit anyone; it is not asked again.
@@ -271,7 +271,7 @@ impl Store {
     Ok(sifted)
   }
 
-  /// What the classifier said of a memory that made no candidate, kept for the runs after.
+  /// What the reviewer said of a memory that made no candidate, kept for the runs after.
   pub async fn base_verdict(&self, memory_id: i64, verdict: Verdict, model: &str) -> Held<()> {
     let mut conn = self.connection().await?;
     sqlx::query(

@@ -21,6 +21,7 @@ use bmo_brain_client::{
 };
 use bmo_brain_client::{Declaration, Holder, HoldersQuery, WithdrawalCounts, Withdrawn};
 use bmo_brain_client::{ErrorCode, MemoryFix, PersonJoin, PersonJoined, RoomMove, RoomMoved};
+use bmo_brain_client::{Reviewer, ReviewerChoice};
 use bmo_brain_client::{SharedRecallAsk, SharedRoomQuery, SharedSimilarAsk};
 
 use super::{Answer, ApiError, Body, Brain, Caller, Key, Query, by_person};
@@ -507,6 +508,17 @@ async fn tend(State(brain): State<Brain>, Key(id): Key<i64>) -> Answer<Json<Tend
   Ok(Json(crate::tending::start(&brain.store, id).await?))
 }
 
+async fn reviewer(State(brain): State<Brain>) -> Json<Reviewer> {
+  Json(brain.store.reviewer())
+}
+
+async fn reviewer_set(
+  State(brain): State<Brain>,
+  Body(choice): Body<ReviewerChoice>,
+) -> Answer<Json<Reviewer>> {
+  Ok(Json(brain.store.set_reviewer(&choice).await?))
+}
+
 async fn tending(State(brain): State<Brain>, Key(id): Key<i64>) -> Answer<Json<Tending>> {
   Ok(Json(crate::tending::state(&brain.store, id).await?))
 }
@@ -633,6 +645,7 @@ pub fn routes() -> Router<Brain> {
     .route("/brains/{brainId}/duplicates/apart", post(duplicates_apart))
     .route("/brains/{brainId}/tending", get(tending).post(tend))
     .route("/base/review", get(base_review))
+    .route("/reviewer", get(reviewer).put(reviewer_set))
     .route("/brains/{brainId}/misses", get(misses))
     .route("/brains/{brainId}/persona", get(persona))
     .route("/brains/{brainId}/export", get(export))

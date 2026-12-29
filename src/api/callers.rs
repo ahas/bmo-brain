@@ -32,6 +32,10 @@ pub fn asked(method: &Method, path: &str) -> Asked {
   if method == Method::DELETE && matches!(segments[..], ["brains", _, "memories", _, "fixed"]) {
     return console_alone();
   }
+  // Of the keys, the console's alone chooses which agent reviews.
+  if method == Method::PUT && matches!(segments[..], ["reviewer"]) {
+    return console_alone();
+  }
   let mut parts = segments.into_iter();
   let object = match (parts.next(), parts.next()) {
     (Some("health"), _) => "brain/health:root".to_owned(),

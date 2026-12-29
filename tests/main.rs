@@ -35,6 +35,7 @@ mod recall_times;
 mod register_tools;
 mod removals;
 mod rerank;
+mod reviewer;
 mod road;
 mod rooms;
 mod schedule_days;

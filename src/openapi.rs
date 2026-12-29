@@ -29,6 +29,7 @@ use bmo_brain_client::{
 };
 use bmo_brain_client::{Declaration, Declared, Holder, HoldersQuery, WithdrawalCounts, Withdrawn};
 use bmo_brain_client::{MemoryFix, PersonJoin, PersonJoined, RoomMove, RoomMoved};
+use bmo_brain_client::{Reviewer, ReviewerChoice};
 use schemars::generate::{Contract, SchemaGenerator};
 use schemars::{JsonSchema, Schema};
 use serde_json::{Map, Value, json};
@@ -1040,6 +1041,26 @@ fn brain_routes(g: &mut SchemaGenerator) -> Vec<Route> {
       tag: "writing",
       summary: "How the latest pass for the base's candidates came out, and how many wait on a decision.",
       answers: vec![(200, json_answer::<BaseReview>(g))],
+      ..Default::default()
+    },
+    Route {
+      method: "get",
+      path: "/reviewer",
+      id: "readReviewer",
+      tag: "writing",
+      summary: "Whether anything is reviewed, by which agent, and why no ask is read now.",
+      answers: vec![(200, json_answer::<Reviewer>(g))],
+      ..Default::default()
+    },
+    Route {
+      method: "put",
+      path: "/reviewer",
+      id: "setReviewer",
+      tag: "writing",
+      summary: "Choose the agent that reviews, or turn the review off; it holds from the next ask.",
+      body: body::<ReviewerChoice>(g),
+      answers: vec![(200, json_answer::<Reviewer>(g))],
+      codes: vec![BadRequest],
       ..Default::default()
     },
     Route {

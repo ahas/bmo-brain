@@ -38,6 +38,7 @@ use bmo_brain::base::ClassifierConfig;
 use bmo_brain::store::Store;
 use bmo_brain::store::rerank::RerankerConfig;
 use bmo_brain::store::vectors::EmbeddingConfig;
+use bmo_brain_client::ReviewerChoice;
 use bmo_brain_client::{BrainClient, NewBrain, Rules, SubjectKey};
 use scratch::Scratch;
 use sqlx::postgres::PgPoolOptions;
@@ -217,7 +218,17 @@ impl Served {
       .connect_with(scratch.options())
       .await
       .unwrap();
+    let reviewing = classifier.is_some();
     let mut store = Store::over(pool).embedding(embedding).reranking(reranker).classifying(classifier);
+    if reviewing {
+      store
+        .set_reviewer(&ReviewerChoice {
+          on: true,
+          agent: None,
+        })
+        .await
+        .unwrap();
+    }
     // A busy machine's recall is not cut short unless a test says when.
     store = store.by(rules.unwrap_or_else(|| Rules {
       recall_ms: 60_000,

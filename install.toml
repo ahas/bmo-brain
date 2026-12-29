@@ -53,14 +53,6 @@ what = "The name a reranking model is registered under in agency's LLM gateway, 
 file = "install/inputs/brain.reranker-model"
 default = "reranker"
 
-# The name the chat model the base's candidates are judged by is registered under in the LLM gateway
-# (docs/boundary-api.md, 「Raising candidates」); the service's passes and the administrator's command ask it.
-[[input]]
-name = "brain.classifier-model"
-what = "The name a chat model is registered under in agency's LLM gateway, as the gateway's model list shows it, which judges whether a memory fits any agent before it becomes a candidate of the base; leave the default where none is chosen yet."
-file = "install/inputs/brain.classifier-model"
-default = "classifier"
-
 [[database]]
 name = "bmo_brain"
 
@@ -95,7 +87,6 @@ model = "{{input.brain.reranker-model}}"
 address = "http://127.0.0.1:{{port.agency.gateway}}"
 key_file = "{{data_root}}/env/llm-gateway.key"
 keyed = true
-model = "{{input.brain.classifier-model}}"
 '''
 
 # The console reaches the brain's screen with its own credential, and the organisations' memory tab with the

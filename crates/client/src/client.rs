@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::base::BaseReview;
+use crate::reviewer::{Reviewer, ReviewerChoice};
 use crate::tending::Tending;
 use crate::wire::{Event, EventsQuery, Health, Page, RecallReport, RecallReportQuery, WireError};
 use crate::{
@@ -630,6 +631,16 @@ impl BrainClient {
   /// `GET /base/review`
   pub async fn base_review(&self) -> Answer<BaseReview> {
     self.answered(self.request(Method::GET, &["base", "review"])).await
+  }
+
+  /// `GET /reviewer`
+  pub async fn reviewer(&self) -> Answer<Reviewer> {
+    self.answered(self.request(Method::GET, &["reviewer"])).await
+  }
+
+  /// `PUT /reviewer`
+  pub async fn set_reviewer(&self, choice: &ReviewerChoice) -> Answer<Reviewer> {
+    self.answered(self.send(Method::PUT, &["reviewer"], choice)).await
   }
 
   /// `GET /brains/{brainId}/consolidation`

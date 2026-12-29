@@ -117,7 +117,7 @@ rooms and items are subjects, never nodes.
 
 The administrator's `nodes` command ties the memories that stand to nodes, never changing their words.
 
-- **A proposal is a file, not a write:** the classifier names each brain's situations from the words of its
+- **A proposal is a file, not a write:** the reviewer names each brain's situations from the words of its
   untied instructions, then each untied memory's situations, matters, ending situations and people, the type of an
   older situation row, and which close pairs say the same. A line naming what was not offered is dropped, and a
   run cut off goes on from the file. A proposal holds memories' own words' fingerprints and new nodes' words.
@@ -450,7 +450,7 @@ only through the routes every caller reads (`docs/boundary-api.md`, 「Sleep」)
 
 A tending is the brain's own pass over one brain, run when a caller asks for it and at no other time: it ties
 what stands untied, merges what says one thing, and checks that past asks still reach what they need. It asks
-the configured chat model, so a service naming none, or no embedding model, refuses it.
+the reviewer (「The reviewer」), so a service with the review off, or naming no embedding model, refuses it.
 
 - **One run of a brain goes at a time, behind the answer,** and repeats its three steps while a pass does
   something and leaves something. The state of the latest run is read at any time: whether it is going, its
@@ -570,7 +570,7 @@ The brain answers a block and a list of what it chose.
   verified rows are held. The one of those most like a turn, at `past_close` or above and the newest on a tie,
   brings its verified rows as needed at that likeness, and they are scored past `score_candidates`.
 - **Words with no vector are answered by the order below,** the groups, the reranker's cliff and the selection.
-- **An answer is followed by a reading,** where the configuration names a `[classifier]`, of an agent's own turn
+- **An answer is followed by a reading,** where the reviewer is on (「The reviewer」), of an agent's own turn
   or step that has a vector, a session and is recorded; no answer waits for it. The rows the closest checked ask
   verified and after them the others first by score, `read_rows_quiet` of them where no other ask waits in line as the reading begins and `read_rows_busy` where
   one does, whether the floor cut them or not, those the answer did not rank being ranked first (`rank_turn`
@@ -580,11 +580,7 @@ The brain answers a block and a list of what it chose.
   failure, `read_retry_ms` later, and each is waited for `read_wait_ms` at most; the rows of one that did not
   answer are neither needed nor passed over. An ask of the same words, subjects and `only` whose questions all
   answered within `read_reuse_ms` gives its result instead.
-- **A model the gateway does not know rests the reading.** Such an answer is not asked again, and for
-  `unknown_model_pause_ms` no question is sent. After a pause one question alone looks for the model; finding it
-  still unknown doubles the pause, up to `unknown_model_pause_most_ms`. Any answer ends the state, so the
-  reading that held the look may be partial and the next one is whole. The journal says once that the state
-  began and once that it ended.
+- **A refusal rests the reading** (「The reviewer」).
 - **At most `reads_at_once` asks are read at once and the rest wait in line,** the newest read first. Past
   `reads_waiting` the oldest is given up, and one found to have waited over `read_keep_ms` is given up when its
   turn comes. The line is held in the process, so a restart loses it.
@@ -1162,11 +1158,11 @@ administrator reviews each candidate and decides it.
   subject type, or any subject key beginning with a word, the command is told to pass over.
 - **Nothing decided comes back.** A memory is passed over where the base answers it under any status: by its
   lineage, by the lineage of a memory it replaced, or by the same words from any brain.
-- **Then judged by a model:** each memory left is asked of the chat model the configuration names (`[classifier]`)
+- **Then judged by a model:** each memory left is asked of the reviewer (「The reviewer」)
   whether it fits any agent of any organisation, as one question with the memory's words and the words of the
   situations and matters that call it to mind; words that name or let one recognise a person, a conversation or
   a company make it a no. A yes makes it a candidate. A no is kept and the memory is not asked again; an answer
-  that is neither is kept too, and the memory is asked after those never asked. A model that does not answer
+  that is neither is kept too, and the memory is asked after those never asked. A reviewer that does not answer
   leaves the memory as it was.
 - **A candidate is a `pending` row of the base:** the memory's type, words, importance, kept subjects and the
   situations and matters it was judged with, each a node of the base under the node's own words, labelled with
@@ -1188,6 +1184,21 @@ administrator reviews each candidate and decides it.
   a verdict, the candidates waiting, and why it stopped short where it did.
 - **The command** is `bmo-brain --config <file> base candidates` (`docs/boundary-api.md`, 「Raising candidates」);
   with `--dry-run` it prints what it would come to and writes nothing.
+
+## The reviewer
+
+- **One agent reviews:** the readings after an answer, a tending's questions and the judging of the base's
+  candidates. The seat is whether the review is on and which agent is asked; the agent named `reviewer` is asked
+  where none is chosen. It is kept in the database, chosen over `PUT /reviewer` and holds from the next ask.
+- **The agent is asked as a model:** `agent:<name>` on the gateway's chat route, marked as background work with
+  the header `x-bmo-background: 1`. Its provider, model and fallback are the agent's own.
+- **The first start makes the seat:** on where the configuration names a `[classifier]` or the store holds no
+  brain but the base, else off.
+- **Without it only the review rests.** Off, or with no gateway configured, nothing is asked and a tending is
+  refused; recall answers as ever.
+- **A refusal, or a gateway not reached, rests the readings:** no question is sent for a minute, then one alone
+  looks, and each refused look doubles the pause up to an hour. The answered look or a new choice ends the rest.
+  `GET /reviewer` answers the refusal's code while it stands.
 
 ## Schedules
 

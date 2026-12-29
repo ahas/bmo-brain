@@ -1,4 +1,4 @@
-//! The move of standing memories onto nodes (docs/design.md, 「Moving memories onto nodes」): the classifier asked
+//! The move of standing memories onto nodes (docs/design.md, 「Moving memories onto nodes」): the reviewer asked
 //! twenty rows at a time for the situations, matters and people each is about, and its answers kept as a
 //! proposal that `apply` reads. Nothing is written to the store here. The administrator's command keeps the
 //! proposal in a file, a line each; a tending keeps it in memory.
@@ -16,8 +16,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::base::ClassifierConfig;
-use crate::classifier::{Model, numbers_schema};
+use crate::classifier::{AT_ONCE, Model, numbers_schema};
 use crate::store::Store;
 use crate::store::moves::{Movable, Proposal, ProposedNode, ProposedRow, ProposedSame};
 
@@ -215,13 +214,12 @@ fn proposal_of(lines: Vec<Line>) -> Proposal {
 /// The situations that stand are the ones offered; they are framed from the rows where none stands.
 pub(crate) async fn ties_for(
   store: &Store,
-  classifier: &ClassifierConfig,
   brain: i64,
   rows: &[Movable],
 ) -> Result<(Proposal, Vec<String>), String> {
   let mut proposer = Proposer {
     store,
-    model: Model::new(classifier.clone(), PATIENCE)?,
+    model: store.reviewing(PATIENCE)?.ok_or("the review is off")?,
     journal: Journal::default(),
     came: Came::default(),
   };
@@ -395,7 +393,7 @@ pub struct Came {
   pub situations: usize,
   pub matters: usize,
   pub rows: usize,
-  /// Rows the classifier gave no answer that reads.
+  /// Rows the reviewer gave no answer that reads.
   pub unanswered: usize,
   /// Instructions given neither a situation nor every turn, so left as they stand.
   pub unframed: usize,
@@ -412,15 +410,6 @@ struct Proposer<'a> {
 }
 
 impl Proposer<'_> {
-  /// The ceiling of one answer's tokens.
-  fn ceiling(&self) -> i64 {
-    self.model.config.max_tokens.max(ANSWER_TOKENS)
-  }
-
-  fn concurrency(&self) -> usize {
-    self.model.config.concurrency.max(1)
-  }
-
   async fn brain(&mut self, brain: i64, rows: &[Movable], own: &[String]) -> Result<(), String> {
     // Read first, so a mistyped key stops the brain before anything is asked.
     let people = self.store.person_names(brain, own).await.map_err(|why| why.to_string())?;
@@ -461,8 +450,8 @@ impl Proposer<'_> {
     let instructions: Vec<&Movable> =
       rows.iter().filter(|row| instruction(row) && !read.contains(&row.id)).collect();
     let batches: Vec<&[&Movable]> = instructions.chunks(BATCH).collect();
-    let ceiling = self.ceiling();
-    for window in batches.chunks(self.concurrency()) {
+    let ceiling = ANSWER_TOKENS;
+    for window in batches.chunks(AT_ONCE) {
       let listed = frames.iter().take(FRAMES_READ).map(String::as_str).collect::<Vec<_>>().join("\n");
       let asks = window.iter().map(|batch| {
         let notes: String = batch.iter().map(|row| format!("- {}\n", short(&row.text))).collect();
@@ -506,7 +495,7 @@ impl Proposer<'_> {
           standing.iter().map(|node| node.text.as_str()).collect::<Vec<_>>().join("\n"),
           chunk.join("\n")
         );
-        let answer: Settled = self.model.ask(Some(CONSOLIDATE), &words, self.ceiling(), None).await?;
+        let answer: Settled = self.model.ask(Some(CONSOLIDATE), &words, ANSWER_TOKENS, None).await?;
         next.extend(answer.frames);
       }
       if chunks == 1 {
@@ -598,8 +587,8 @@ impl Proposer<'_> {
       // with it.
       let batches: Vec<&[&Movable]> = left.chunks(size).collect();
       let mut judged = 0;
-      let ceiling = self.ceiling();
-      for window in batches.chunks(self.concurrency()) {
+      let ceiling = ANSWER_TOKENS;
+      for window in batches.chunks(AT_ONCE) {
         let asks: Vec<(String, HashMap<String, String>)> =
           window.iter().map(|batch| self.asked(batch, names, &matters)).collect();
         let answers: Vec<_> = futures_util::stream::iter(asks.iter().map(|(words, _)| {
@@ -773,7 +762,7 @@ impl Proposer<'_> {
       })
       .collect();
     let schema = numbers_schema(&["standing"], asked.iter().map(|row| row.id), asked.len());
-    match self.model.ask::<Wishing>(Some(WISH), &words, self.ceiling(), Some(&schema)).await {
+    match self.model.ask::<Wishing>(Some(WISH), &words, ANSWER_TOKENS, Some(&schema)).await {
       Ok(came) => came
         .standing
         .iter()
@@ -821,8 +810,8 @@ impl Proposer<'_> {
       })
       .collect();
     let batches: Vec<_> = pairs.chunks(BATCH).collect();
-    let ceiling = self.ceiling();
-    for window in batches.chunks(self.concurrency()) {
+    let ceiling = ANSWER_TOKENS;
+    for window in batches.chunks(AT_ONCE) {
       let asks = window.iter().map(|batch| {
         let words: String = batch
           .iter()
@@ -893,7 +882,7 @@ pub(crate) fn gathered(same: &[(i64, i64)], held: &HashMap<i64, &Movable>) -> BT
   groups
 }
 
-/// A row's line from what the classifier said of it; none where it names a node or a person not offered.
+/// A row's line from what the reviewer said of it; none where it names a node or a person not offered.
 fn row_line(
   brain: i64,
   row: &Movable,
@@ -971,15 +960,10 @@ pub struct Run {
 }
 
 /// The proposal of the brains named written into the file, going on from where it stopped.
-pub async fn propose(
-  store: &Store,
-  classifier: &ClassifierConfig,
-  run: &Run,
-  out: &Path,
-) -> Result<Came, String> {
+pub async fn propose(store: &Store, run: &Run, out: &Path) -> Result<Came, String> {
   let mut proposer = Proposer {
     store,
-    model: Model::new(classifier.clone(), PATIENCE)?,
+    model: store.reviewing(PATIENCE)?.ok_or("the review is off")?,
     journal: Journal::open(out)?,
     came: Came::default(),
   };

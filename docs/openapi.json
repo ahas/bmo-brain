@@ -350,12 +350,12 @@
         "oneOf": [
           {
             "const": "no-classifier",
-            "description": "The configuration names no classifier.",
+            "description": "The review is off, or no gateway is configured.",
             "type": "string"
           },
           {
             "const": "no-answer",
-            "description": "The classifier does not answer.",
+            "description": "The reviewer's agent does not answer.",
             "type": "string"
           },
           {
@@ -4583,6 +4583,56 @@
         },
         "required": [
           "actorName"
+        ],
+        "type": "object"
+      },
+      "Reviewer": {
+        "description": "The reviewer's seat and how it stands.",
+        "properties": {
+          "agent": {
+            "description": "The agent chosen; null for the agent named `reviewer`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "description": "Whether anything is reviewed.",
+            "type": "boolean"
+          },
+          "resting": {
+            "description": "The code of why no ask is read now, while it is on; null where none stands in the way.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "on",
+          "agent",
+          "resting"
+        ],
+        "type": "object"
+      },
+      "ReviewerChoice": {
+        "description": "The seat as it is chosen.",
+        "properties": {
+          "agent": {
+            "default": null,
+            "description": "The agent's name; null or absent for the agent named `reviewer`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "agent"
         ],
         "type": "object"
       },
@@ -12938,6 +12988,82 @@
         "summary": "What the recalls kept in a span of time came to.",
         "tags": [
           "health"
+        ],
+        "x-codes": [
+          "bad-request",
+          "unauthorized",
+          "forbidden"
+        ],
+        "x-console": "closed"
+      }
+    },
+    "/reviewer": {
+      "get": {
+        "operationId": "readReviewer",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reviewer"
+                }
+              }
+            },
+            "description": "Answered."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Whether anything is reviewed, by which agent, and why no ask is read now.",
+        "tags": [
+          "writing"
+        ],
+        "x-codes": [
+          "unauthorized",
+          "forbidden"
+        ],
+        "x-console": "closed"
+      },
+      "put": {
+        "operationId": "setReviewer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewerChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reviewer"
+                }
+              }
+            },
+            "description": "Answered."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "Choose the agent that reviews, or turn the review off; it holds from the next ask.",
+        "tags": [
+          "writing"
         ],
         "x-codes": [
           "bad-request",

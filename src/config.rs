@@ -26,7 +26,7 @@ pub struct Config {
   /// The reranker recall's searched part is ranked again by; none where the threshold alone cuts it.
   #[serde(default)]
   pub reranker: Option<crate::store::rerank::RerankerConfig>,
-  /// The chat model the candidates of the base are judged by; none where nothing is judged.
+  /// The gateway the reviewer's agent is asked through; the embedding's where none.
   #[serde(default)]
   pub classifier: Option<crate::base::ClassifierConfig>,
   /// What a schedule takes where it names no zone or country.
@@ -94,6 +94,14 @@ impl Config {
 
     if let Some(classifier) = &mut config.classifier {
       classifier.unit_key = unit_key(classifier.keyed, &classifier.key_file);
+      let unused = classifier.unused();
+      if !unused.is_empty() {
+        eprintln!(
+          "bmo-brain: {}: [classifier] {} is no longer read; the reviewer's agent sets it",
+          path.display(),
+          unused.join(", ")
+        );
+      }
     }
 
     let zone = config.schedule.as_ref().and_then(|schedule| schedule.zone.as_deref());
@@ -159,6 +167,20 @@ impl Config {
     }
 
     Ok(config)
+  }
+
+  /// The gateway the reviewer's agent is asked through: `[classifier]`'s, else `[embedding]`'s.
+  pub fn review_road(&self) -> Option<crate::base::ClassifierConfig> {
+    let embedded = || {
+      self.embedding.as_ref().map(|embedding| crate::base::ClassifierConfig {
+        address: embedding.address.clone(),
+        key_file: embedding.key_file.clone(),
+        keyed: embedding.keyed,
+        unit_key: embedding.unit_key.clone(),
+        ..Default::default()
+      })
+    };
+    self.classifier.clone().or_else(embedded)
   }
 
   /// How a console reaches the service, as the testbed's console probe asks it; it holds both credentials.

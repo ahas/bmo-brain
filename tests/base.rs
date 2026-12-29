@@ -12,11 +12,12 @@ use axum::Json;
 use axum::routing::post;
 use bmo_brain::base::{ClassifierConfig, Judgement, Run, pass, raise, read_answer};
 use bmo_brain::chain::{GLOBAL, ORGANISATION, declaration};
+use bmo_brain::store::Store;
 use bmo_brain::store::base::{BASE_KEY, PassOver};
 use bmo_brain_client::{
   BaseStopped, BrainClient, BrainKind, BrainsQuery, Declaration, DeclaredMemory, Labels, MemoriesQuery,
   Memory, MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion, NewBrain, NewMemory, NewNode, NodeLinking,
-  Relation, Standing, SubjectKey,
+  Relation, ReviewerChoice, Standing, SubjectKey,
 };
 use serde_json::{Value, json};
 use support::{Served, subject};
@@ -79,11 +80,7 @@ async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, Asked, tokio
     key_file,
     keyed: Some(true),
     unit_key: Some("the-brain-key".to_owned()),
-    model: "model-a".to_owned(),
-    max_tokens: 40,
-    concurrency: 2,
-    unknown_model_pause_ms: 60_000,
-    unknown_model_pause_most_ms: 3_600_000,
+    ..Default::default()
   };
   (config, asked, serving)
 }
@@ -115,6 +112,19 @@ impl Drop for Judge {
     self.serving.abort();
     let _ = std::fs::remove_dir_all(&self.folder);
   }
+}
+
+/// The served store asking the reviewer through this stand-in, its seat on.
+async fn reviewing(served: &Served, config: &ClassifierConfig) -> Store {
+  let store = served.store.clone().classifying(Some(config.clone()));
+  store
+    .set_reviewer(&ReviewerChoice {
+      on: true,
+      agent: None,
+    })
+    .await
+    .unwrap();
+  store
 }
 
 async fn agent_brain(client: &BrainClient, agent: &str) -> i64 {
@@ -187,7 +197,7 @@ async fn what_is_bound_to_its_writer_or_already_answered_is_no_candidate() {
   assert_eq!(client.brains(&bases).await.unwrap().items.len(), 1);
 
   client.memory_add(other, &tip("tip", "Said twice; anyone may.", vec![])).await.unwrap();
-  let came = raise(&served.store, Some(&judge.config), &all_of(other)).await.unwrap();
+  let came = raise(&reviewing(&served, &judge.config).await, &all_of(other)).await.unwrap();
   assert_eq!(came.written, 1);
 
   let held = Declaration {
@@ -243,7 +253,7 @@ async fn what_is_bound_to_its_writer_or_already_answered_is_no_candidate() {
   client.memory_merge(source, &merge).await.unwrap();
   judge.asked.lock().unwrap().clear();
 
-  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  let came = raise(&reviewing(&served, &judge.config).await, &all_of(source)).await.unwrap();
 
   let sifted = &came.sifted;
   assert_eq!((sifted.considered, sifted.bound, sifted.by_type, sifted.raised), (19, 8, 10, 1));
@@ -257,7 +267,7 @@ async fn a_memory_kept_in_its_source_is_not_raised_again_after_a_version_or_a_me
   let source = agent_brain(client, "agent-a").await;
   let judge = Judge::new("kept").await;
   let kept = client.memory_add(source, &tip("tip", "Kept; anyone may.", vec![])).await.unwrap();
-  raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  raise(&reviewing(&served, &judge.config).await, &all_of(source)).await.unwrap();
   let base = served.store.base_id().await.unwrap().unwrap();
   let candidate = client.memories(base, &MemoriesQuery::default()).await.unwrap().items[0].id;
   moved(client, base, candidate, MemoryStatus::Invalidated, Some("kept-in-source")).await;
@@ -268,7 +278,7 @@ async fn a_memory_kept_in_its_source_is_not_raised_again_after_a_version_or_a_me
     ..MemoryVersion::default()
   };
   let version = client.memory_version(source, kept.id, &version).await.unwrap();
-  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  let came = raise(&reviewing(&served, &judge.config).await, &all_of(source)).await.unwrap();
   assert_eq!((came.sifted.raised, came.written), (1, 0));
 
   let other = client.memory_add(source, &tip("fact", "A fact beside it.", vec![])).await.unwrap();
@@ -280,7 +290,7 @@ async fn a_memory_kept_in_its_source_is_not_raised_again_after_a_version_or_a_me
     ..MemoryMerge::default()
   };
   client.memory_merge(source, &merge).await.unwrap();
-  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  let came = raise(&reviewing(&served, &judge.config).await, &all_of(source)).await.unwrap();
   assert_eq!((came.sifted.raised, came.written), (1, 0));
 }
 
@@ -299,7 +309,7 @@ async fn a_verdict_is_kept_so_limited_runs_reach_later_memories() {
   };
   let mut written = 0;
   for _ in 0..4 {
-    written += raise(&served.store, Some(&judge.config), &one).await.unwrap().written;
+    written += raise(&reviewing(&served, &judge.config).await, &one).await.unwrap().written;
   }
 
   let asked = judge.asked.lock().unwrap().clone();
@@ -327,7 +337,7 @@ async fn a_candidate_is_judged_and_carried_with_the_words_that_call_it_to_mind()
     .unwrap();
   tied(client, source, named.id, "matter", "Acme Widgets invoices", Relation::Calls).await;
 
-  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  let came = raise(&reviewing(&served, &judge.config).await, &all_of(source)).await.unwrap();
 
   assert_eq!((came.fits, came.does_not_fit, came.written), (1, 1, 1));
   assert!(!judge.asked.lock().unwrap().iter().any(|words| words.contains("passes again")));
@@ -399,10 +409,10 @@ async fn a_source_is_sifted_by_subject_judged_and_raised_as_pending_rows_of_the_
   };
 
   // With no classifier nothing is judged.
-  let unjudged = raise(&served.store, None, &run(true)).await.unwrap();
+  let unjudged = raise(&served.store, &run(true)).await.unwrap();
   assert_eq!((unjudged.judged, unjudged.unjudged), (0, 2));
 
-  let dry = raise(&served.store, Some(&config), &run(true)).await.unwrap();
+  let dry = raise(&reviewing(&served, &config).await, &run(true)).await.unwrap();
   let sifted = &dry.sifted;
   assert_eq!(
     (sifted.considered, sifted.person_or_room, sifted.by_type, sifted.by_key, sifted.raised),
@@ -418,7 +428,7 @@ async fn a_source_is_sifted_by_subject_judged_and_raised_as_pending_rows_of_the_
   };
   assert!(client.brains(&bases).await.unwrap().items.is_empty(), "a dry run makes no base");
 
-  let came = raise(&served.store, Some(&config), &run(false)).await.unwrap();
+  let came = raise(&reviewing(&served, &config).await, &run(false)).await.unwrap();
   assert_eq!(came.written, 1);
   let base = client.brains(&bases).await.unwrap().items[0].clone();
   assert_eq!((base.kind, base.name.as_str()), (BrainKind::Org, "base"));
@@ -442,13 +452,13 @@ async fn a_source_is_sifted_by_subject_judged_and_raised_as_pending_rows_of_the_
   assert_eq!((candidate.locked, candidate.internal_only, candidate.shared), (false, false, false));
   assert_eq!(candidate.labels["sourceBrainId"], source.to_string());
   assert_eq!(candidate.labels["sourceMemoryId"], fits.id.to_string());
-  assert_eq!(candidate.labels["candidateModel"], "model-a");
+  assert_eq!(candidate.labels["candidateModel"], "reviewer");
   assert_eq!(candidate.labels["candidateReason"], "it holds for anyone.");
   assert_eq!(candidate.subjects.iter().map(|s| s.kind.as_str()).collect::<Vec<_>>(), vec!["tool"]);
   assert_eq!(client.memory(source, fits.id).await.unwrap().status, MemoryStatus::Active);
 
   // A memory already raised is passed over, whatever became of its candidate.
-  let again = raise(&served.store, Some(&config), &run(false)).await.unwrap();
+  let again = raise(&reviewing(&served, &config).await, &run(false)).await.unwrap();
   assert_eq!((again.sifted.raised, again.written), (1, 0));
 
   assert_eq!((again.sifted.refused, again.judged), (1, 0));
@@ -466,11 +476,11 @@ async fn a_classifier_that_keeps_refusing_is_asked_three_times_and_leaves_no_ver
     served.client.memory_add(source, &memory).await.unwrap();
   }
 
-  let came = raise(&served.store, Some(&judge.config), &all_of(source)).await.unwrap();
+  let came = raise(&reviewing(&served, &judge.config).await, &all_of(source)).await.unwrap();
 
   assert_eq!((came.judged, came.unjudged, came.failures.len()), (0, 5, 3));
   assert!(came.unanswered.unwrap().ends_with("the model is loading"));
-  let again = raise(&served.store, None, &all_of(source)).await.unwrap();
+  let again = raise(&served.store, &all_of(source)).await.unwrap();
   assert_eq!((again.sifted.refused, again.sifted.unread, again.unjudged), (0, 0, 5));
 }
 
@@ -479,7 +489,7 @@ async fn a_pass_raises_every_agent_s_lessons_up_to_fifty_waiting_and_goes_on_aft
   let served = Served::new().await;
   let client = &served.client;
   let judge = Judge::new("full").await;
-  let store = served.store.clone().classifying(Some(judge.config.clone()));
+  let store = reviewing(&served, &judge.config).await;
   let sources = [agent_brain(client, "agent-a").await, agent_brain(client, "agent-b").await];
   for source in sources {
     for number in 0..30 {
@@ -521,7 +531,7 @@ async fn the_review_says_why_no_candidate_comes() {
   let served = Served::new().await;
   let client = &served.client;
   let judge = Judge::new("review").await;
-  let store = served.store.clone().classifying(Some(judge.config.clone()));
+  let store = reviewing(&served, &judge.config).await;
   let first = agent_brain(client, "agent-a").await;
   client.memory_add(first, &tip("tip", "First while down.", vec![])).await.unwrap();
 
@@ -651,4 +661,30 @@ fn a_setting_written_before_keyed_takes_the_brain_s_key_at_the_platforms_gateway
 
   assert_eq!(said_not.classifier.unwrap().unit_key, None, "a setting that says no holds no key");
   std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_classifier_written_before_the_reviewer_is_read_and_the_embedding_s_road_stands_where_none_is() {
+  let file = std::env::temp_dir().join(format!("bmo-brain-road-{}.toml", std::process::id()));
+  let read = |tables: &str| {
+    let written = format!(
+      "listen = \"127.0.0.1:0\"\ntoken = \"t\"\ndatabase = \"d\"\n\
+       [embedding]\naddress = \"http://127.0.0.1:1\"\nkey_file = \"embedding.key\"\n{tables}"
+    );
+    std::fs::write(&file, written).unwrap();
+    bmo_brain::config::Config::read(&file).unwrap()
+  };
+
+  let old = read(
+    "[classifier]\naddress = \"http://127.0.0.1:2\"\nkey_file = \"k\"\nmodel = \"m\"\nmax_tokens = 9\n\
+     concurrency = 2\nunknown_model_pause_ms = 1\nunknown_model_pause_most_ms = 2\n",
+  );
+  assert_eq!(old.review_road().unwrap().address, "http://127.0.0.1:2");
+
+  let road = read("").review_road().unwrap();
+  assert_eq!(
+    (road.address.as_str(), road.key_file.to_str()),
+    ("http://127.0.0.1:1", Some("embedding.key"))
+  );
+  std::fs::remove_file(file).unwrap();
 }

@@ -1,6 +1,6 @@
 //! The candidates of the base raised from a source brain (docs/design.md, 「Raising a memory to the base」;
 //! docs/boundary-api.md, 「Raising candidates」): the source sifted, each memory left judged by the
-//! classifier the configuration names, one chat completion each, and a candidate written as a pending row of the
+//! reviewer's agent, one chat completion each, and a candidate written as a pending row of the
 //! base unless the run is dry. The administrator's command raises one brain; the service passes over every
 //! agent's brain at its start and every half hour, and keeps how that pass came out for the review.
 
@@ -8,20 +8,22 @@ use std::path::PathBuf;
 use std::sync::MutexGuard;
 use std::time::Duration;
 
-use bmo_brain_client::{BaseReview, BaseStopped, HttpClient, Memory, Relation};
+use bmo_brain_client::{BaseReview, BaseStopped, Memory, Relation};
 use futures_util::future::join_all;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use tokio::task::JoinHandle;
 
-use crate::gateway;
+use crate::classifier::{AT_ONCE, Model};
 use crate::store::base::{PassOver, Verdict};
 use crate::store::{Held, Store, now};
 
 /// How often the service passes over the agents' brains.
 pub const EVERY: Duration = Duration::from_secs(30 * 60);
 
-/// How long one ask of the classifier is waited for.
+/// The answer's ceiling.
+const JUDGEMENT_TOKENS: i64 = 400;
+/// How long one ask of the reviewer is waited for.
 const PATIENCE: Duration = Duration::from_secs(120);
 /// The asks left unanswered one after another before a run gives the rest up.
 const UNANSWERED_MOST: usize = 3;
@@ -30,8 +32,9 @@ const ASKS_A_PASS: usize = 100;
 /// The candidates waiting on a decision at which a pass asks no more.
 const PENDING_MOST: usize = 50;
 
-/// The chat model the candidates are judged by.
-#[derive(Clone, Debug, Deserialize)]
+/// The gateway the reviewer's agent is asked through: the configuration's `[classifier]`, or the embedding's
+/// where it names none.
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClassifierConfig {
   /// The LLM gateway's base address, whose `/v1/chat/completions` is asked.
@@ -45,28 +48,33 @@ pub struct ClassifierConfig {
   /// The brain's key, read as the configuration is, where the gateway takes one.
   #[serde(skip)]
   pub unit_key: Option<String>,
-  /// The registration's name.
-  pub model: String,
-  /// The answer's ceiling.
-  #[serde(default = "default_max_tokens")]
-  pub max_tokens: i64,
-  /// How many asks stand at once.
-  #[serde(default = "default_concurrency")]
-  pub concurrency: usize,
-  /// How long no reading asks the model after the first answer that the gateway does not know it.
-  #[serde(default = "crate::store::vectors::default_unknown_model_pause_ms")]
-  pub unknown_model_pause_ms: u64,
-  /// The most that pause grows to.
-  #[serde(default = "crate::store::vectors::default_unknown_model_pause_most_ms")]
-  pub unknown_model_pause_most_ms: u64,
+  // Written by a file from before the reviewer's agent set them; accepted and not used.
+  #[serde(default)]
+  pub model: Option<IgnoredAny>,
+  #[serde(default)]
+  pub max_tokens: Option<IgnoredAny>,
+  #[serde(default)]
+  pub concurrency: Option<IgnoredAny>,
+  #[serde(default)]
+  pub unknown_model_pause_ms: Option<IgnoredAny>,
+  #[serde(default)]
+  pub unknown_model_pause_most_ms: Option<IgnoredAny>,
 }
 
-fn default_max_tokens() -> i64 {
-  400
-}
-
-fn default_concurrency() -> usize {
-  4
+impl ClassifierConfig {
+  /// The keys the file writes that are not used.
+  pub(crate) fn unused(&self) -> Vec<&'static str> {
+    [
+      ("model", self.model),
+      ("max_tokens", self.max_tokens),
+      ("concurrency", self.concurrency),
+      ("unknown_model_pause_ms", self.unknown_model_pause_ms),
+      ("unknown_model_pause_most_ms", self.unknown_model_pause_most_ms),
+    ]
+    .into_iter()
+    .filter_map(|(key, written)| written.map(|_| key))
+    .collect()
+  }
 }
 
 /// The question every memory is asked under.
@@ -82,7 +90,7 @@ situation's or matter's, name or let one recognise a person, a conversation or a
 or library is not one. When in doubt, answer no. Begin the answer with the one word yes or no, \
 then give one short English sentence why.";
 
-/// What the classifier said of one memory.
+/// What the reviewer said of one memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Judgement {
   /// It fits anyone, with the model's sentence.
@@ -93,25 +101,6 @@ pub enum Judgement {
   Unread(String),
   /// The ask came to no answer.
   Failed(String),
-}
-
-#[derive(Serialize)]
-struct Message<'a> {
-  role: &'static str,
-  content: &'a str,
-}
-
-#[derive(Serialize)]
-struct Kwargs {
-  enable_thinking: bool,
-}
-
-#[derive(Serialize)]
-struct Ask<'a> {
-  model: &'a str,
-  messages: Vec<Message<'a>>,
-  max_tokens: i64,
-  chat_template_kwargs: Kwargs,
 }
 
 /// The words a memory is asked with: its type, its text and the words of the nodes that call it to mind.
@@ -141,44 +130,11 @@ pub fn read_answer(answer: &str) -> Judgement {
   }
 }
 
-/// One memory judged by the classifier.
-pub async fn judge(http: &HttpClient, config: &ClassifierConfig, memory: &Memory) -> Judgement {
-  let address = gateway::address(&config.address, "/v1/chat/completions");
-  let words = asked(memory);
-  let ask = Ask {
-    model: &config.model,
-    messages: vec![
-      Message {
-        role: "system",
-        content: QUESTION,
-      },
-      Message {
-        role: "user",
-        content: &words,
-      },
-    ],
-    max_tokens: config.max_tokens,
-    chat_template_kwargs: Kwargs {
-      enable_thinking: false,
-    },
-  };
-  let unit_key = config.unit_key.as_deref();
-  let answer = match gateway::post(http, &address, unit_key, &config.key_file, None, &ask).await {
-    Ok(answer) => answer,
-    Err(why) => return Judgement::Failed(why),
-  };
-  let status = answer.status();
-  if !status.is_success() {
-    let said = answer.text().await.ok().and_then(|body| gateway::sentence(&body));
-    return Judgement::Failed(gateway::refusal(&address, status, said.as_deref()));
-  }
-  let body: Value = match answer.json().await {
-    Ok(body) => body,
-    Err(why) => return Judgement::Failed(format!("{address}: the answer does not read: {why}")),
-  };
-  match body["choices"][0]["message"]["content"].as_str() {
-    Some(content) => read_answer(content),
-    None => Judgement::Failed(format!("{address}: the answer holds no message")),
+// One memory judged by the reviewer's agent.
+async fn judge(model: &Model, memory: &Memory) -> Judgement {
+  match model.say(QUESTION, &asked(memory), JUDGEMENT_TOKENS).await {
+    Ok(answer) => read_answer(&answer),
+    Err(why) => Judgement::Failed(why.to_string()),
   }
 }
 
@@ -203,7 +159,7 @@ pub struct Came {
   pub written: usize,
   pub candidates: Vec<(i64, Option<i64>)>,
   pub failures: Vec<String>,
-  /// Why the classifier does not answer: the last failure of a run that gave up, or that heard no answer.
+  /// Why the reviewer does not answer: the last failure of a run that gave up, or that heard no answer.
   pub unanswered: Option<String>,
 }
 
@@ -215,46 +171,37 @@ struct Most {
 }
 
 /// The run: the source sifted, each memory left judged, and each candidate written into the base and each other
-/// verdict kept unless the run is dry; without a classifier nothing is judged.
-pub async fn raise(
-  store: &Store,
-  classifier: Option<&ClassifierConfig>,
-  run: &Run,
-) -> Result<Came, String> {
+/// verdict kept unless the run is dry; with the review off nothing is judged.
+pub async fn raise(store: &Store, run: &Run) -> Result<Came, String> {
   let sifted = store
     .base_sift(run.from, &run.pass_over, run.limit)
     .await
     .map_err(|why| why.to_string())?;
   let mut came = Came::default();
-  match classifier {
+  match store.reviewing(PATIENCE)? {
     None => came.unjudged = sifted.left.len(),
-    Some(config) => {
+    Some(model) => {
       let all = Most {
         asks: usize::MAX,
         written: usize::MAX,
       };
-      ask_each(store, config, &sifted.left, all, run.dry_run, &mut came).await?;
+      ask_each(store, &model, &sifted.left, all, run.dry_run, &mut came).await?;
     }
   }
   came.sifted = sifted;
   Ok(came)
 }
 
-/// These memories asked about in turn, as many at once as the classifier takes, each answer kept as it comes,
-/// until the most asked or written is reached or the classifier stops answering.
+/// These memories asked about in turn, `AT_ONCE` of them together, each answer kept as it comes,
+/// until the most asked or written is reached or the reviewer stops answering.
 async fn ask_each(
   store: &Store,
-  config: &ClassifierConfig,
+  model: &Model,
   memories: &[Memory],
   most: Most,
   dry_run: bool,
   came: &mut Came,
 ) -> Result<(), String> {
-  let http = HttpClient::builder()
-    .no_proxy()
-    .timeout(PATIENCE)
-    .build()
-    .map_err(|why| format!("no HTTP client: {why}"))?;
   let base = if dry_run {
     None
   } else {
@@ -263,9 +210,7 @@ async fn ask_each(
   let (mut asked, mut unanswered, mut heard) = (0, 0, false);
   let mut last_failure = None;
   loop {
-    let at_once = config
-      .concurrency
-      .max(1)
+    let at_once = AT_ONCE
       .min(UNANSWERED_MOST - unanswered)
       .min(most.written.saturating_sub(came.written))
       .min(most.asks.saturating_sub(asked))
@@ -275,7 +220,7 @@ async fn ask_each(
     }
     let batch = &memories[asked..asked + at_once];
     asked += at_once;
-    let judged = join_all(batch.iter().map(|memory| judge(&http, config, memory))).await;
+    let judged = join_all(batch.iter().map(|memory| judge(model, memory))).await;
     for (memory, judgement) in batch.iter().zip(judged) {
       if let Judgement::Failed(why) = judgement {
         unanswered += 1;
@@ -293,7 +238,7 @@ async fn ask_each(
           came.fits += 1;
           let written = match base {
             None => None,
-            Some(base) => match store.base_raise(base, memory, &config.model, &reason).await {
+            Some(base) => match store.base_raise(base, memory, &model.agent, &reason).await {
               Ok(row) => row.map(|row| {
                 came.written += 1;
                 row.id
@@ -319,7 +264,7 @@ async fn ask_each(
         Judgement::Failed(_) => {}
       }
       if let Some(verdict) = verdict.filter(|_| !dry_run)
-        && let Err(why) = store.base_verdict(memory.id, verdict, &config.model).await
+        && let Err(why) = store.base_verdict(memory.id, verdict, &model.agent).await
       {
         came.failures.push(format!("memory {}: {why}", memory.id));
       }
@@ -361,7 +306,7 @@ async fn reviewed(store: &Store, review: &mut BaseReview) -> Result<(), String> 
   }
   queue.append(&mut unread);
   review.waiting = queue.len() as i64;
-  let Some(config) = store.classifier() else {
+  let Some(model) = store.reviewing(PATIENCE)? else {
     review.stopped = Some(BaseStopped::NoClassifier);
     return Ok(());
   };
@@ -371,7 +316,7 @@ async fn reviewed(store: &Store, review: &mut BaseReview) -> Result<(), String> 
     written: PENDING_MOST.saturating_sub(pending),
   };
   let mut came = Came::default();
-  ask_each(store, config, &queue, most, false, &mut came).await?;
+  ask_each(store, &model, &queue, most, false, &mut came).await?;
   for failure in &came.failures {
     eprintln!("bmo-brain: {failure}");
   }

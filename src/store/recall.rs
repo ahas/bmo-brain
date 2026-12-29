@@ -882,7 +882,7 @@ impl Store {
     let ask = turn.ask;
     let own = matches!(turn.purpose, Purpose::Turn | Purpose::Step);
     let kept = ask.record.unwrap_or(true) && ask.session_key.is_some();
-    if !self.reads() || !own || !(ask.explain == Some(true) || kept) {
+    if !self.reviews() || !own || !(ask.explain == Some(true) || kept) {
       return None;
     }
     if ask.words.trim().is_empty() || scored.is_empty() {

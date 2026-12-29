@@ -1090,6 +1090,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reviewer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether anything is reviewed, by which agent, and why no ask is read now. */
+        get: operations["readReviewer"];
+        /** Choose the agent that reviews, or turn the review off; it holds from the next ask. */
+        put: operations["setReviewer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/room-moves": {
         parameters: {
             query?: never;
@@ -2940,6 +2958,24 @@ export interface components {
             standing?: components["schemas"]["Standing"] | null;
             /** @description The closed row's text where none is given. */
             text?: string | null;
+        };
+        /** @description The reviewer's seat and how it stands. */
+        Reviewer: {
+            /** @description The agent chosen; null for the agent named `reviewer`. */
+            agent: string | null;
+            /** @description Whether anything is reviewed. */
+            on: boolean;
+            /** @description The code of why no ask is read now, while it is on; null where none stands in the way. */
+            resting: string | null;
+        };
+        /** @description The seat as it is chosen. */
+        ReviewerChoice: {
+            /**
+             * @description The agent's name; null or absent for the agent named `reviewer`.
+             * @default null
+             */
+            agent: string | null;
+            on: boolean;
         };
         /**
          * @description A role a reader holds, as bmo-ui's console bundle contract names it: an administrator holds every role a
@@ -6739,6 +6775,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecallReport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    readReviewer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reviewer"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setReviewer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewerChoice"];
+            };
+        };
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reviewer"];
                 };
             };
             400: components["responses"]["BadRequest"];

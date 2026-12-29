@@ -34,6 +34,7 @@ pub mod recall;
 mod recall_times;
 pub(crate) mod recalls;
 pub mod rerank;
+mod reviewer;
 pub mod rooms;
 mod rows;
 pub mod rules;
@@ -127,6 +128,7 @@ pub struct Store {
   reading: std::sync::Arc<reading::Kept>,
   recalls: std::sync::Arc<recalls::Recalls>,
   readings: std::sync::Arc<readings::Readings>,
+  seat: std::sync::Arc<reviewer::Seat>,
   experience: std::sync::Arc<experience::Experience>,
   /// Whether a recall gathers the rows a tending checks: every row the words or nodes match stands, past no
   /// threshold and no scoring place.
@@ -160,6 +162,7 @@ impl Store {
       reading: std::sync::Arc::default(),
       recalls: std::sync::Arc::default(),
       readings: std::sync::Arc::default(),
+      seat: std::sync::Arc::default(),
       experience: std::sync::Arc::default(),
       gathering: false,
       measuring: false,
@@ -182,9 +185,10 @@ impl Store {
     self
   }
 
-  /// The same store reading each answered ask's best rows again by the chat model named, or by none.
+  /// The same store asking the reviewer's agent through this gateway, or asking nothing where none is; the seat
+  /// stands off until it is read in or chosen.
   pub fn classifying(mut self, config: Option<ClassifierConfig>) -> Self {
-    self.readings = std::sync::Arc::new(readings::Readings::new(config));
+    self.seat = std::sync::Arc::new(reviewer::Seat::new(config));
     self
   }
 

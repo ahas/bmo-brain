@@ -1,4 +1,4 @@
-//! The model gateway (docs/boundary-api.md, 「Configuration」) as the embedder, the reranker and the classifier
+//! The model gateway (docs/boundary-api.md, 「Configuration」) as the embedder, the reranker and the reviewer
 //! ask it: the bearer key read from its file at each ask, the brain's own key tried first where the gateway takes
 //! one, and the sentence of a refusal.
 

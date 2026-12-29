@@ -7,10 +7,11 @@ use axum::Json;
 use axum::routing::post;
 use bmo_brain::base::ClassifierConfig;
 use bmo_brain::nodes::{Run, propose, read_proposal};
+use bmo_brain::store::Store;
 use bmo_brain::store::moves::{Proposal, ProposedRow, ProposedSame};
 use bmo_brain_client::{
   BrainClient, MemoriesQuery, MemoryMove, MemoryStatus, MemoryVersion, NewBrain, NewMemory, RecallAsk,
-  SubjectKey,
+  ReviewerChoice, SubjectKey,
 };
 use serde_json::{Value, json};
 
@@ -38,6 +39,18 @@ fn tied(words: &str) -> Value {
     "new_matters": [{ "id": "n1", "text": "Fence painting", "phrasings": ["painting the fence"] }],
     "rows": rows,
   })
+}
+
+async fn reviewing(served: &Served, config: &ClassifierConfig) -> Store {
+  let store = served.store.clone().classifying(Some(config.clone()));
+  store
+    .set_reviewer(&ReviewerChoice {
+      on: true,
+      agent: None,
+    })
+    .await
+    .unwrap();
+  store
 }
 
 async fn classifier(folder: &Path) -> (ClassifierConfig, tokio::task::JoinHandle<()>) {
@@ -82,13 +95,7 @@ async fn classifier(folder: &Path) -> (ClassifierConfig, tokio::task::JoinHandle
   let config = ClassifierConfig {
     address,
     key_file,
-    keyed: None,
-    unit_key: None,
-    model: "model-a".to_owned(),
-    max_tokens: 400,
-    concurrency: 2,
-    unknown_model_pause_ms: 60_000,
-    unknown_model_pause_most_ms: 3_600_000,
+    ..Default::default()
   };
   (config, serving)
 }
@@ -160,7 +167,7 @@ async fn a_proposal_drops_what_was_not_offered_and_an_applied_run_is_undone_whol
     limit: None,
     own: vec![],
   };
-  let came = propose(&served.store, &config, &run, &out).await.unwrap();
+  let came = propose(&reviewing(&served, &config).await, &run, &out).await.unwrap();
   assert!(came.failures.is_empty(), "{:?}", came.failures);
   assert_eq!((came.rows, came.unanswered, came.merges), (5, 1, 2));
   assert_eq!(standing(client, brain).await, before);
@@ -169,7 +176,7 @@ async fn a_proposal_drops_what_was_not_offered_and_an_applied_run_is_undone_whol
   rows.sort_unstable();
   assert_eq!(rows, [rule, one, same, half, wish]);
   // A run gone on with asks nothing of a row it holds a line for.
-  let again = propose(&served.store, &config, &run, &out).await.unwrap();
+  let again = propose(&reviewing(&served, &config).await, &run, &out).await.unwrap();
   assert_eq!((again.rows, again.merges), (0, 0));
 
   // What a past ask needed of a merged row follows the merge and its undoing.
@@ -251,7 +258,7 @@ async fn a_row_whose_answer_is_always_cut_is_the_only_one_left_untied() {
     limit: None,
     own: vec![],
   };
-  let came = propose(&served.store, &config, &run, &out).await.unwrap();
+  let came = propose(&reviewing(&served, &config).await, &run, &out).await.unwrap();
   assert_eq!(came.unanswered, 1, "{:?}", came.failures);
   let (_, proposal) = read_proposal(&out).unwrap();
   let tied: Vec<i64> = proposal.rows.iter().map(|row| row.memory).collect();
@@ -286,7 +293,7 @@ async fn a_rule_or_situation_row_is_never_merged_though_judged_the_same() {
     limit: None,
     own: vec![],
   };
-  let came = propose(&served.store, &config, &run, &out).await.unwrap();
+  let came = propose(&reviewing(&served, &config).await, &run, &out).await.unwrap();
   assert_eq!(came.merges, 0);
   let (name, mut proposal) = read_proposal(&out).unwrap();
   // A proposal that names them the same all the same merges none of them.
@@ -398,11 +405,11 @@ async fn a_proposal_ties_a_person_only_to_words_that_name_them_and_never_the_age
     limit: None,
     own: vec!["person-nobody".to_owned()],
   };
-  let came = propose(&served.store, &config, &run, &out).await.unwrap();
+  let came = propose(&reviewing(&served, &config).await, &run, &out).await.unwrap();
   assert_eq!((came.failures.len(), came.rows), (1, 0), "{:?}", came.failures);
 
   run.own = vec!["person-said".to_owned()];
-  let came = propose(&served.store, &config, &run, &out).await.unwrap();
+  let came = propose(&reviewing(&served, &config).await, &run, &out).await.unwrap();
   assert!(came.failures.is_empty(), "{:?}", came.failures);
   let (_, proposal) = read_proposal(&out).unwrap();
   let mut tied: Vec<(i64, Vec<&str>)> = proposal

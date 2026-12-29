@@ -1,4 +1,4 @@
-//! The reading that follows an answer (docs/design.md, 「Recall」): the best rows of an ask put to the chat model
+//! The reading that follows an answer (docs/design.md, 「Recall」): the best rows of an ask put to the reviewer
 //! in small questions asked at once, the ask kept with what was needed, and what the answer did not carry handed
 //! at the session's next ask. Asks past those read at once wait in a line the process holds.
 
@@ -17,35 +17,18 @@ use super::score::{Signals, score};
 use super::sheets::sheet_names;
 use super::versions::{MEMORY_COLUMNS, MemoryRow};
 use super::{Held, Store, now};
-use crate::base::ClassifierConfig;
-use crate::classifier::{AskFault, Model, numbers_schema};
+use crate::classifier::{AskFault, numbers_schema};
 
 /// The answer's ceiling, over what the numbers of one question's rows take.
 const ANSWER_TOKENS: i64 = 100;
 /// How often one question is asked before its rows go unjudged.
 const TRIES: usize = 2;
-/// The longest the client waits for any answer, past what a rule makes a reading wait.
-const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The model the rows are read by, if any, and the asks being read and waiting to be.
+/// The asks being read and waiting to be.
 #[derive(Debug, Default)]
 pub(super) struct Readings {
-  model: Option<Model>,
   line: Mutex<Line>,
-  unknown_model: Mutex<Option<UnknownModel>>,
 }
-
-/// The gateway's answer that it does not know the model, standing until the model answers.
-#[derive(Debug)]
-struct UnknownModel {
-  pause: Duration,
-  /// Until when no question is sent; the one sent after it looks whether the model is there.
-  again_at: Instant,
-}
-
-/// Leave to send one question; where it looks for an unknown model, the time it put the next look off to.
-#[derive(Debug, Clone, Copy)]
-struct Leave(Option<Instant>);
 
 /// The asks read at once, and those that wait for one of them to end, the newest last.
 #[derive(Debug, Default)]
@@ -66,76 +49,8 @@ struct Job {
 }
 
 impl Readings {
-  pub(super) fn new(config: Option<ClassifierConfig>) -> Self {
-    let model = config.and_then(|config| {
-      Model::new(config, PATIENCE)
-        .map_err(|why| eprintln!("bmo-brain: no ask is read: {why}"))
-        .ok()
-    });
-    Self {
-      model,
-      line: Mutex::default(),
-      unknown_model: Mutex::default(),
-    }
-  }
-
-  /// The model named, if any.
-  pub(super) fn config(&self) -> Option<&ClassifierConfig> {
-    self.model.as_ref().map(|model| &model.config)
-  }
-
   fn line(&self) -> MutexGuard<'_, Line> {
     self.line.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-  }
-
-  fn unknown_model(&self) -> MutexGuard<'_, Option<UnknownModel>> {
-    self.unknown_model.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-  }
-
-  fn resting(&self) -> bool {
-    self.unknown_model().as_ref().is_some_and(|unknown| Instant::now() < unknown.again_at)
-  }
-
-  /// Leave to send a question now: any while the model is not unknown, one alone once a pause is over.
-  fn leave(&self) -> Option<Leave> {
-    let now = Instant::now();
-    match self.unknown_model().as_mut() {
-      None => Some(Leave(None)),
-      Some(unknown) if now < unknown.again_at => None,
-      Some(unknown) => {
-        unknown.again_at = now + unknown.pause;
-        Some(Leave(Some(unknown.again_at)))
-      }
-    }
-  }
-
-  /// The gateway did not know the model. The first such answer begins the pause; only the answer to the latest
-  /// look doubles it.
-  fn not_known(&self, model: &ClassifierConfig, leave: Leave, why: &str) {
-    let mut standing = self.unknown_model();
-    let now = Instant::now();
-    match standing.as_mut() {
-      None => {
-        let pause = Duration::from_millis(model.unknown_model_pause_ms);
-        *standing = Some(UnknownModel {
-          pause,
-          again_at: now + pause,
-        });
-        eprintln!("bmo-brain: no ask is read: the gateway does not know the model {}: {why}", model.model);
-      }
-      Some(unknown) if leave.0 == Some(unknown.again_at) => {
-        let most = Duration::from_millis(model.unknown_model_pause_most_ms);
-        unknown.pause = unknown.pause.saturating_mul(2).min(most);
-        unknown.again_at = now + unknown.pause;
-      }
-      Some(_) => {}
-    }
-  }
-
-  fn known(&self, model: &ClassifierConfig) {
-    if self.unknown_model().take().is_some() {
-      eprintln!("bmo-brain: asks are read again: the gateway knows the model {}", model.model);
-    }
   }
 }
 
@@ -304,11 +219,6 @@ impl Store {
     } else {
       self.rules.read_rows_busy
     }
-  }
-
-  /// Whether an answered ask is read again.
-  pub(super) fn reads(&self) -> bool {
-    self.readings.model.is_some()
   }
 
   /// The lineages of the rows an ask needs, read now and kept nowhere; none where it could not be read.
@@ -579,8 +489,7 @@ impl Store {
   /// The rows judged, `read_batch` to a question and every question at once, each question's rows spread over
   /// the order, each question waited for `wait` milliseconds; none where no question answered.
   async fn judged(&self, question: &mut Question, scored: Vec<Scored>, wait: i64) -> Option<Judged> {
-    let model = self.readings.model.as_ref()?;
-    if self.readings.resting() {
+    if !self.reviews() || self.seat.resting() {
       return None;
     }
     let most = self.rows_to_read();
@@ -610,7 +519,7 @@ impl Store {
       let rows: Vec<&Candidate> = question.candidates.iter().skip(first).step_by(count).collect();
       let words = prompt(&head, &name, &rows, most_chars);
       let schema = picks_schema(rows.len(), rows.len());
-      let readings = &self.readings;
+      let seat = &self.seat;
       async move {
         let mut failure = Some("no answer in time".to_owned());
         let tries = async {
@@ -618,7 +527,7 @@ impl Store {
             if tried > 0 {
               tokio::time::sleep(retry).await;
             }
-            let Some(leave) = readings.leave() else {
+            let Some((leave, model)) = seat.leave() else {
               if tried == 0 {
                 failure = None;
               }
@@ -626,17 +535,21 @@ impl Store {
             };
             match model.ask::<Picked>(None, &words, ANSWER_TOKENS, Some(&schema)).await {
               Ok(picked) => {
-                readings.known(&model.config);
+                seat.answered(leave);
                 return Some(picked);
               }
-              Err(AskFault::UnknownModel(why)) => {
-                readings.not_known(&model.config, leave, &why);
+              Err(AskFault::Refused { code, why }) => {
+                seat.refused(leave, &code, &why);
                 if tried == 0 {
                   failure = None;
                 }
                 break;
               }
-              Err(AskFault::Failed(why)) => failure = Some(why),
+              Err(AskFault::Failed(why)) => {
+                // The agent answered, if with nothing of use.
+                seat.answered(leave);
+                failure = Some(why);
+              }
             }
           }
           None

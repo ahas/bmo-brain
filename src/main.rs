@@ -88,7 +88,7 @@ enum Verb {
 
 #[derive(Subcommand)]
 enum NodesWord {
-  /// Asks the classifier what each untied memory is about and writes its answers into a file, going on from
+  /// Asks the reviewer's agent what each untied memory is about and writes its answers into a file, going on from
   /// where the file stops; writes nothing into the store.
   Propose {
     #[arg(
@@ -136,7 +136,7 @@ enum ChainWord {
 
 #[derive(Subcommand)]
 enum BaseWord {
-  /// Raises the candidates of the base from a source brain: sifted, judged by the classifier and
+  /// Raises the candidates of the base from a source brain: sifted, judged by the reviewer's agent and
   /// written as pending rows; prints ids and counts alone.
   Candidates {
     /// The source brain.
@@ -178,9 +178,13 @@ async fn serve(config: &Config) -> Result<(), String> {
     .by(config.rules.clone())
     .embedding(config.embedding.clone())
     .reranking(config.reranker.clone())
-    .classifying(config.classifier.clone())
+    .classifying(config.review_road())
     .scheduling(config.schedule.clone());
   store.migrate().await.map_err(|why| format!("the migrations: {why}"))?;
+  store
+    .seat_reviewer(config.classifier.is_some())
+    .await
+    .map_err(|why| format!("the reviewer: {why}"))?;
   store.base_made().await.map_err(|why| format!("the base: {why}"))?;
   // The vectors of the current model read in, then the embedder standing: it first fills every live row lacking
   // one (docs/design.md, 「Vectors」).
@@ -292,8 +296,11 @@ async fn chain_declare(config: &Config) -> Result<(), String> {
 
 /// The candidates of the base raised, or judged alone in a dry run, as lines of ids and counts.
 async fn base_candidates(config: &Config, run: bmo_brain::base::Run) -> Result<(), String> {
-  let store = Store::lazy(&config.database)?.by(config.rules.clone());
-  let came = bmo_brain::base::raise(&store, config.classifier.as_ref(), &run).await?;
+  let store = Store::lazy(&config.database)?
+    .by(config.rules.clone())
+    .classifying(config.review_road());
+  store.load_reviewer().await.map_err(|why| format!("the reviewer: {why}"))?;
+  let came = bmo_brain::base::raise(&store, &run).await?;
   for (source, written) in &came.candidates {
     let base = written.map_or_else(|| "-".to_owned(), |id| id.to_string());
     println!("candidate {source} base {base}");
@@ -328,8 +335,10 @@ async fn base_candidates(config: &Config, run: bmo_brain::base::Run) -> Result<(
 async fn nodes(config: &Config, word: NodesWord) -> Result<(), String> {
   let store = Store::lazy(&config.database)?
     .by(config.rules.clone())
-    .embedding(config.embedding.clone());
+    .embedding(config.embedding.clone())
+    .classifying(config.review_road());
   store.load_vectors().await.map_err(|why| format!("the vectors: {why}"))?;
+  store.load_reviewer().await.map_err(|why| format!("the reviewer: {why}"))?;
   match word {
     NodesWord::Propose {
       brain,
@@ -338,13 +347,12 @@ async fn nodes(config: &Config, word: NodesWord) -> Result<(), String> {
       out,
       own,
     } => {
-      let classifier = config.classifier.as_ref().ok_or("the configuration names no [classifier]")?;
       let brains = match brain {
         Some(brain) => vec![brain],
         None => store.movable_brains().await.map_err(|why| why.to_string())?,
       };
       let run = bmo_brain::nodes::Run { brains, limit, own };
-      let came = bmo_brain::nodes::propose(&store, classifier, &run, &out).await?;
+      let came = bmo_brain::nodes::propose(&store, &run, &out).await?;
       for failure in &came.failures {
         eprintln!("bmo-brain: {failure}");
       }

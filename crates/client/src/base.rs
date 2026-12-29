@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum BaseStopped {
-  /// The configuration names no classifier.
+  /// The review is off, or no gateway is configured.
   NoClassifier,
-  /// The classifier does not answer.
+  /// The reviewer's agent does not answer.
   NoAnswer,
   /// The candidates waiting are as many as a pass raises to.
   Full,

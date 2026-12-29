@@ -11,7 +11,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::classifier::{Model, numbers, numbers_schema};
+use crate::classifier::{AT_ONCE, numbers, numbers_schema};
 use crate::nodes::{gathered, ties_for};
 use crate::store::moves::{Applied, Movable, ProposedSame};
 use crate::store::tending::{Close, Run};
@@ -92,9 +92,10 @@ pub async fn state(store: &Store, brain_id: i64) -> Held<Tending> {
 /// going where one is.
 pub async fn start(store: &Store, brain_id: i64) -> Held<Tending> {
   store.latest_run(brain_id).await?;
-  if store.classifier().is_none() || !store.vectors.configured() {
+  if !store.reviews() || !store.vectors.configured() {
     return Err(Fault::Conflict(
-      "A tending reads with a chat model and vectors; name `[classifier]` and `[embedding]`.".to_owned(),
+      "A tending reads with the reviewer's agent and vectors; turn the reviewer on and name `[embedding]`."
+        .to_owned(),
     ));
   }
   if let Some(slot) = Slot::taken(store, brain_id) {
@@ -147,9 +148,9 @@ fn moves_of(run: &Run) -> String {
 }
 
 async fn tie(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
-  let Some(classifier) = store.classifier().cloned() else {
+  if !store.reviews() {
     return Ok(());
-  };
+  }
   let mut after = 0;
   loop {
     let ids = store.untied(brain_id, after, TIED_AT_ONCE).await?;
@@ -158,7 +159,7 @@ async fn tie(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
     };
     after = *last;
     let rows = store.movable_of(brain_id, &ids).await?;
-    let (proposal, failures) = match ties_for(store, &classifier, brain_id, &rows).await {
+    let (proposal, failures) = match ties_for(store, brain_id, &rows).await {
       Ok(came) => came,
       Err(why) => {
         failed(run, why);
@@ -187,11 +188,9 @@ async fn tie(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
 
 /// The close pairs sorted and those that are one merged, again while merging makes rows not yet compared.
 async fn merge(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
-  let Some(classifier) = store.classifier().cloned() else {
-    return Ok(());
-  };
-  let model = match Model::new(classifier.clone(), PATIENCE) {
-    Ok(model) => model,
+  let model = match store.reviewing(PATIENCE) {
+    Ok(Some(model)) => model,
+    Ok(None) => return Ok(()),
     Err(why) => {
       failed(run, why);
       return Ok(());
@@ -217,7 +216,7 @@ async fn merge(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
         (batch, model.ask::<Sorted>(Some(SAME), &words, ANSWER_TOKENS, Some(&schema)).await)
       });
     }
-    let mut answered = futures_util::stream::iter(asks).buffer_unordered(classifier.concurrency.max(1));
+    let mut answered = futures_util::stream::iter(asks).buffer_unordered(AT_ONCE);
     let mut same: Vec<&Close> = Vec::new();
     let mut settled = true;
     while let Some((batch, answer)) = answered.next().await {

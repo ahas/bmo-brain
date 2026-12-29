@@ -15,8 +15,7 @@ use super::moves::Movable;
 use super::readings::{ANSWER_FORM, Candidate, Question, head, listed, picks_schema, prompt};
 use super::vectors::{EMBEDDING_PATIENCE, dot, query_text, unit};
 use super::{Fault, Held, Store, now};
-use crate::base::ClassifierConfig;
-use crate::classifier::{Model, number, numbers};
+use crate::classifier::{AT_ONCE, Model, number, numbers};
 
 /// The answer's ceiling, over what the numbers of one question's rows take.
 const ANSWER_TOKENS: i64 = 200;
@@ -139,11 +138,6 @@ impl Compared {
 }
 
 impl Store {
-  /// The chat model the configuration names, if any.
-  pub(crate) fn classifier(&self) -> Option<&ClassifierConfig> {
-    self.readings.config()
-  }
-
   /// The brain's unfinished run gone on with, or a new one.
   pub(crate) async fn open_run(&self, brain_id: i64) -> Held<Run> {
     let unfinished: Option<(i64, Value, i64)> = sqlx::query_as(
@@ -640,8 +634,7 @@ impl Store {
     replay: &RecallAsk,
     candidates: Vec<Candidate>,
   ) -> Result<Judgement, String> {
-    let config = self.classifier().ok_or("no classifier is named")?;
-    let model = Model::new(config.clone(), PATIENCE)?;
+    let model = self.reviewing(PATIENCE)?.ok_or("the review is off")?;
     let mut people = Vec::new();
     for speaker in &replay.speakers {
       let mut conn = self.connection().await.map_err(|why| why.to_string())?;
@@ -687,7 +680,7 @@ impl Store {
           picked.map(|picked| (rows, picked))
         });
       }
-      let mut answered = futures_util::stream::iter(asks).buffer_unordered(config.concurrency.max(1));
+      let mut answered = futures_util::stream::iter(asks).buffer_unordered(AT_ONCE);
       while let Some(answer) = answered.next().await {
         let (rows, picked) = answer?;
         // The rows of a question are numbered from one.

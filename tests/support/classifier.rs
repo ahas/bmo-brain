@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use bmo_brain::base::ClassifierConfig;
 use serde_json::{Value, json};
@@ -19,9 +19,11 @@ use tokio::task::JoinHandle;
 struct Gate {
   needed: Arc<Mutex<Vec<&'static str>>>,
   picked: Arc<Mutex<Option<Vec<&'static str>>>>,
-  refused: Arc<Mutex<Option<&'static str>>>,
-  /// Whether the model named is out of the stand-in's table.
-  unknown: Arc<AtomicBool>,
+  garbled: Arc<Mutex<Option<&'static str>>>,
+  /// The status and code every question is refused under, where one is.
+  refusal: Arc<Mutex<Option<(u16, &'static str)>>>,
+  /// The model and the background header of the last question.
+  heard: Arc<Mutex<(String, String)>>,
   /// The ceiling under which an answer comes cut.
   room: Arc<AtomicI64>,
   /// Whether it names a row it was not asked of, where the ask's schema lets it.
@@ -30,19 +32,29 @@ struct Gate {
   asked: Arc<AtomicUsize>,
 }
 
-async fn chat(State(gate): State<Gate>, Json(ask): Json<Value>) -> (StatusCode, Json<Value>) {
+async fn chat(
+  State(gate): State<Gate>,
+  headers: HeaderMap,
+  Json(ask): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+  let background = headers.get("x-bmo-background").and_then(|value| value.to_str().ok());
+  *gate.heard.lock().unwrap() = (
+    ask["model"].as_str().unwrap_or_default().to_owned(),
+    background.unwrap_or_default().to_owned(),
+  );
   gate.asked.fetch_add(1, Ordering::SeqCst);
   let mut open = gate.open.subscribe();
   open.wait_for(|open| *open).await.ok();
   let system = (ask["messages"][0]["role"] == "system")
     .then(|| ask["messages"][0]["content"].as_str().unwrap_or_default());
   let words = ask["messages"][usize::from(system.is_some())]["content"].as_str().unwrap_or_default();
-  if gate.unknown.load(Ordering::SeqCst) {
-    let said = format!("Invalid model name passed in model={}", ask["model"].as_str().unwrap_or_default());
-    return (StatusCode::BAD_REQUEST, Json(json!({ "error": { "message": said } })));
+  if let Some((status, code)) = *gate.refusal.lock().unwrap() {
+    let refusal = json!({ "error": { "message": "refused", "type": "api_error", "code": code } });
+    return (StatusCode::from_u16(status).unwrap(), Json(refusal));
   }
-  if gate.refused.lock().unwrap().is_some_and(|word| words.contains(word)) {
-    return (StatusCode::BAD_REQUEST, Json(json!({ "error": "refused" })));
+  if gate.garbled.lock().unwrap().is_some_and(|word| words.contains(word)) {
+    let garbled = json!({ "choices": [{ "message": { "content": "no JSON" }, "finish_reason": "stop" }] });
+    return (StatusCode::OK, Json(garbled));
   }
   let mut said = match system {
     Some(system) if system.contains("Sort every pair") && words.contains("garbled") => json!({}),
@@ -166,8 +178,9 @@ impl Chat {
     let gate = Gate {
       needed: Arc::new(Mutex::new(needed.to_vec())),
       picked: Arc::default(),
-      refused: Arc::default(),
-      unknown: Arc::default(),
+      garbled: Arc::default(),
+      refusal: Arc::default(),
+      heard: Arc::default(),
       room: Arc::default(),
       straying: Arc::default(),
       open: watch::Sender::new(true),
@@ -193,11 +206,7 @@ impl Chat {
       key_file: self.key_file.clone(),
       keyed: Some(false),
       unit_key: None,
-      model: "classifier".to_owned(),
-      max_tokens: 400,
-      concurrency: 4,
-      unknown_model_pause_ms: 60_000,
-      unknown_model_pause_most_ms: 3_600_000,
+      ..Default::default()
     }
   }
 
@@ -225,14 +234,19 @@ impl Chat {
     self.gate.open.send_replace(true);
   }
 
-  /// Every question holding this word refused.
-  pub fn refuse(&self, word: &'static str) {
-    *self.gate.refused.lock().unwrap() = Some(word);
+  /// Every question holding this word answered with words that are no answer.
+  pub fn garble(&self, word: &'static str) {
+    *self.gate.garbled.lock().unwrap() = Some(word);
   }
 
-  /// Whether every question is answered as one naming a model the gateway does not hold.
-  pub fn unknown_model(&self, unknown: bool) {
-    self.gate.unknown.store(unknown, Ordering::SeqCst);
+  /// Every question refused under this status and code, or none where none is given.
+  pub fn refuse(&self, refusal: Option<(u16, &'static str)>) {
+    *self.gate.refusal.lock().unwrap() = refusal;
+  }
+
+  /// The model and the background header the last question carried.
+  pub fn heard(&self) -> (String, String) {
+    self.gate.heard.lock().unwrap().clone()
   }
 
   /// How many questions arrived.

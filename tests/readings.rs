@@ -3,10 +3,11 @@
 //! neither way.
 
 use bmo_brain_client::{
-  BrainClient, Fold, Learning, NewMemory, Only, Recall, RecallAsk, Rules, Source, SubjectKey,
+  BrainClient, Fold, Learning, NewMemory, Only, Recall, RecallAsk, ReviewerChoice, Rules, Source,
+  SubjectKey,
 };
 
-use crate::support::{Chat, Reranking, Served, brain_of, later, subject, until};
+use crate::support::{Chat, Reranking, Served, brain_of, later, refused, subject, until};
 use crate::vectors::Gateway;
 
 /// Rules under which answers hand no found row, so a row printed is one a reading picked.
@@ -107,7 +108,7 @@ async fn the_rows_of_a_question_that_fails_are_neither_needed_nor_passed() {
   let shed = added(&served, brain, "fact", "The car is in the shed.").await;
   let red = added(&served, brain, "fact", "The car is red.").await;
   added(&served, brain, "fact", "The car is in the barn.").await;
-  chat.refuse("barn");
+  chat.garble("barn");
 
   recalled(&served.client, brain, &turn("session-a", "where is the car")).await;
   readings_ended(&served, 1).await;
@@ -119,7 +120,7 @@ async fn the_rows_of_a_question_that_fails_are_neither_needed_nor_passed() {
   assert_eq!(kept, (vec![shed], vec![red], false));
   assert_eq!(served.store.recall_health().read, 1);
 
-  chat.refuse("car");
+  chat.garble("car");
   recalled(&served.client, brain, &turn("session-b", "where is the car")).await;
   readings_ended(&served, 2).await;
   assert_eq!(served.store.recall_health().unread, 1);
@@ -290,12 +291,12 @@ async fn a_verified_row_takes_the_reading_place_of_one_that_scores_above_it() {
 }
 
 #[tokio::test]
-async fn a_model_the_gateway_does_not_know_is_not_asked_again_until_its_pause_is_over() {
+async fn an_agent_that_refuses_is_not_asked_again_until_its_pause_is_over() {
   let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
   let served = served(&gateway, &chat, 10).await;
   let brain = brain_of(&served.client).await;
   let shed = added(&served, brain, "fact", "The car is in the shed.").await;
-  chat.unknown_model(true);
+  chat.refuse(Some((404, "unknown-agent")));
 
   recalled(&served.client, brain, &turn("a", "one car")).await;
   readings_ended(&served, 1).await;
@@ -303,7 +304,7 @@ async fn a_model_the_gateway_does_not_know_is_not_asked_again_until_its_pause_is
   readings_ended(&served, 2).await;
   assert_eq!((chat.asked(), readings(&served)), (1, (0, 2)));
 
-  chat.unknown_model(false);
+  chat.refuse(None);
   later(61).await;
   recalled(&served.client, brain, &turn("c", "red car")).await;
   readings_ended(&served, 3).await;
@@ -313,14 +314,14 @@ async fn a_model_the_gateway_does_not_know_is_not_asked_again_until_its_pause_is
 }
 
 #[tokio::test]
-async fn one_question_alone_looks_for_an_unknown_model_and_each_look_doubles_the_pause() {
+async fn one_question_alone_looks_past_a_refusal_and_each_look_doubles_the_pause() {
   let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
   let served = served(&gateway, &chat, 1).await;
   let brain = brain_of(&served.client).await;
   for text in ["The car is in the shed.", "The car is red.", "The car is old."] {
     added(&served, brain, "fact", text).await;
   }
-  chat.unknown_model(true);
+  chat.refuse(Some((503, "road-closed")));
   // The seconds passed before an ask, and the questions that have arrived once it is done with: all three of the
   // first, then one look past the first pause, none past as long again, and one past the doubled pause.
   let asks = [(0, "one car", 3), (61, "two cars", 4), (60, "red car", 4), (61, "old car", 5)];
@@ -330,6 +331,76 @@ async fn one_question_alone_looks_for_an_unknown_model_and_each_look_doubles_the
     recalled(&served.client, brain, &turn(words, words)).await;
     readings_ended(&served, at).await;
     assert_eq!(chat.asked(), asked, "{words}");
+  }
+}
+
+#[tokio::test]
+async fn every_refusal_rests_the_reading_alone_and_another_choice_ends_the_rest_at_once() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let served = served(&gateway, &chat, 10).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let shed = added(&served, brain, "fact", "The car is in the shed.").await;
+  let choice = |on, agent: Option<&str>| ReviewerChoice {
+    on,
+    agent: agent.map(str::to_owned),
+  };
+
+  let refusals = [(404, "unknown-agent"), (409, "agent-off"), (503, "road-closed")];
+  for (ended, (status, code)) in (1..).zip(refusals) {
+    client.set_reviewer(&choice(true, Some("writer-a"))).await.unwrap();
+    chat.refuse(Some((status, code)));
+    recalled(client, brain, &turn(code, "one car")).await;
+    readings_ended(&served, ended).await;
+    assert_eq!(client.reviewer().await.unwrap().resting.as_deref(), Some(code));
+  }
+  assert_eq!(chat.asked(), 3);
+
+  chat.refuse(None);
+  let chosen = client.set_reviewer(&choice(true, Some("writer-b"))).await.unwrap();
+  assert_eq!((chosen.agent.as_deref(), chosen.resting), (Some("writer-b"), None));
+  recalled(client, brain, &turn("after", "red car")).await;
+  readings_ended(&served, 4).await;
+  assert_eq!(chat.heard(), ("agent:writer-b".to_owned(), "1".to_owned()));
+  assert_eq!(picked(&recalled(client, brain, &turn("after", "old car")).await), [shed]);
+
+  let off = client.set_reviewer(&choice(false, None)).await.unwrap();
+  assert_eq!((off.on, off.agent, off.resting), (false, None, None));
+  let asked = chat.asked();
+  recalled(client, brain, &turn("off", "new car")).await;
+  assert_eq!(chat.asked(), asked);
+  assert_eq!(refused(client.set_reviewer(&choice(true, Some(" "))).await).0, 400);
+
+  // What was chosen is read in again from the store.
+  served.store.load_reviewer().await.unwrap();
+  assert!(!served.store.reviewer().on);
+  client.set_reviewer(&choice(true, None)).await.unwrap();
+  recalled(client, brain, &turn("default", "big car")).await;
+  until(|| chat.heard().0 == "agent:reviewer").await;
+}
+
+#[tokio::test]
+async fn recall_answers_while_the_agent_refuses_or_the_gateway_is_not_reached() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  chat.refuse(Some((409, "no-road")));
+  let mut unreached = chat.config();
+  unreached.address = "http://127.0.0.1:1".to_owned();
+
+  for (road, code) in [(chat.config(), "no-road"), (unreached, "unreachable")] {
+    let rules = Rules {
+      recall_ms: 60_000,
+      read_retry_ms: 0,
+      ..Rules::default()
+    };
+    let served = Served::reading(gateway.config("stand-in"), road, rules).await;
+    let brain = brain_of(&served.client).await;
+    added(&served, brain, "fact", "The car is in the shed.").await;
+
+    let answer = recalled(&served.client, brain, &turn("a", "where is the car")).await;
+    readings_ended(&served, 1).await;
+
+    assert!(answer.block.contains("The car is in the shed."), "{code}: {}", answer.block);
+    assert_eq!(served.store.reviewer().resting.as_deref(), Some(code));
   }
 }
 

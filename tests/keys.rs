@@ -190,6 +190,8 @@ fn each_route_asks_the_object_of_its_kind() {
     (Method::DELETE, "/org-units/unit-a", "editor", "brain/removal:*"),
     (Method::POST, "/room-moves", "editor", "brain/room:*"),
     (Method::POST, "/person-joins", "editor", "brain/person:*"),
+    (Method::GET, "/reviewer", "viewer", "brain/brain:*"),
+    (Method::PUT, "/reviewer", "viewer", "brain/console:bundle"),
     (Method::GET, "/brains", "viewer", "brain/brain:*"),
     (Method::GET, "/org-topics", "viewer", "brain/brain:*"),
     (Method::POST, "/brains/7/recall", "editor", "brain/brain:7"),
