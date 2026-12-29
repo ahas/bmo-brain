@@ -7,6 +7,8 @@ pub mod console;
 mod events;
 mod schedules;
 
+use std::sync::Arc;
+
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, MatchedPath, Request, State};
 use axum::http::request::Parts;
@@ -30,7 +32,8 @@ use self::console::{Console, Reach, SCREEN_ROLE};
 pub struct Brain {
   pub store: Store,
   pub token: String,
-  pub console: Option<Console>,
+  /// Shared, as every connection clones the brain and the bundle holds its files' bytes.
+  pub console: Option<Arc<Console>>,
   pub keys: Option<Keys>,
   pub stopping: Stopping,
 }

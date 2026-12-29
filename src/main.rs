@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use bmo_brain::api::console::{Console, bundle_beside_binary};
 use bmo_brain::api::{Brain, Stopping, router};
@@ -19,6 +20,10 @@ use bmo_brain::store::Store;
 use bmo_brain::waker;
 use bmo_brain_client::BrainClient;
 use clap::{Parser, Subcommand};
+
+/// jemalloc hands the pages a finished call freed back to the system, as the unit's environment sets it.
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 #[derive(Parser)]
 #[command(name = "bmo-brain", version = bmo_brain::VERSION, about = "The brain service and its command.")]
@@ -199,7 +204,7 @@ async fn serve(config: &Config) -> Result<(), String> {
   let reviewer = bmo_brain::base::stand(store.clone());
   let console = config.console.as_ref().map(|console| {
     let folder = console.bundle.clone().or_else(bundle_beside_binary).unwrap_or_default();
-    Console::over(console.token.clone(), &folder, console.calls.clone())
+    Arc::new(Console::over(console.token.clone(), &folder, console.calls.clone()))
   });
   let (raise, stopping) = Stopping::new();
   // The account service, where one is named: it judges the units that call under a key, and takes the relations the

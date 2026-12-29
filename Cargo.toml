@@ -43,6 +43,8 @@ serde_json = "1.0.138"
 sha2 = "0.10.9"
 # Sunrise and sunset.
 sunrise = "3.0.0"
+# The service's allocator, which hands freed memory back to the system.
+tikv-jemallocator = "0.8.0"
 sqlx = { version = "0.8.6", default-features = false, features = [
   "json",
   "macros",
@@ -106,6 +108,8 @@ serde_json.workspace = true
 sha2.workspace = true
 # The service's database and its migrations.
 sqlx.workspace = true
+# The allocator the binary allocates through.
+tikv-jemallocator.workspace = true
 tokio.workspace = true
 # The configuration file.
 toml.workspace = true

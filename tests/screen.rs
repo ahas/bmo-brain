@@ -3,8 +3,12 @@
 //! orders, the tallies, a move's reason and its closing words, a restoration, a subject's name, and how far
 //! the console's token reaches.
 
+use std::sync::Arc;
+
 use crate::support;
 
+use bmo_brain::api::console::Console;
+use bmo_brain::api::{Brain, Stopping};
 use bmo_brain_client::{
   MemoriesQuery, MemoryMove, MemoryStatus, MemoryVersion, NewLayer, NewMemory, Restoration, SubjectKey,
   SubjectsQuery, TalliesQuery, TallyBy, TypesQuery,
@@ -876,6 +880,32 @@ async fn the_manifest_names_the_built_module_stylesheet_and_words_and_each_is_an
   let (status, body) =
     relayed(&served, get, "/console-bundle/module.0000000000000000.js", Some("administrator")).await;
   assert_eq!((status, code(&body)), (404, "not-found".to_owned()));
+}
+
+#[tokio::test]
+async fn a_clone_of_the_brain_shares_the_console_bundles_bytes() {
+  let folder = std::env::temp_dir().join(format!("brain-console-shared-{}", std::process::id()));
+  std::fs::create_dir_all(&folder).unwrap();
+  std::fs::write(folder.join("module.js"), "export default { routes: [] };\n").unwrap();
+  std::fs::write(folder.join("words.json"), r#"{"ko":{}}"#).unwrap();
+  std::fs::write(folder.join("layer.json"), r#"{"layer":"0.1.0-rev.1"}"#).unwrap();
+  let console = Console::over(CONSOLE_TOKEN.to_owned(), &folder, Vec::new());
+  std::fs::remove_dir_all(&folder).unwrap();
+  let served = Served::new().await;
+  let brain = Brain {
+    store: served.store.clone(),
+    token: TOKEN.to_owned(),
+    console: Some(Arc::new(console)),
+    keys: None,
+    stopping: Stopping::new().1,
+  };
+  // axum clones the router's state for every connection it takes.
+  let cloned = brain.clone();
+  let bytes = |brain: &Brain| {
+    let bundle = brain.console.as_ref().unwrap().bundle.as_ref().unwrap();
+    (bundle.module.bytes.as_ptr(), bundle.words.as_ptr())
+  };
+  assert_eq!(bytes(&cloned), bytes(&brain));
 }
 
 #[tokio::test]

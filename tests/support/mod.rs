@@ -28,6 +28,8 @@ pub async fn until(arrived: impl Fn() -> bool) {
   }
 }
 
+use std::sync::Arc;
+
 use bmo_brain::api::console::Console;
 use bmo_brain::api::{Brain, Stopping, router};
 use bmo_brain::base::ClassifierConfig;
@@ -234,7 +236,7 @@ impl Served {
     let brain = Brain {
       store: store.clone(),
       token: TOKEN.to_owned(),
-      console: Some(console),
+      console: Some(Arc::new(console)),
       keys,
       stopping,
     };
