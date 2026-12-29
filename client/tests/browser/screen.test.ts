@@ -1,11 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
 import { chromium } from "playwright-core";
 
-import type { ChildProcess } from "node:child_process";
-import type { Browser, Locator, Page, Route } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 
 // The brain's screen (docs/design.md, 「The screen」) driven in a real Chromium, at a wide window, for what writes,
 // deletes or guards a row. The pointer's carries, with the mouse: a piece of the layer view carried to another place,
@@ -13,7 +11,8 @@ import type { Browser, Locator, Page, Route } from "playwright-core";
 // brain, read and never written. A row a service left, and a fixed row: no edit, no end and no carry that would
 // write it. The screen stands alone on the host under `host/`, and the brain's routes are answered by a stand-in
 // holding an agent's brain, which keeps every write, so what the screen wrote is read back and the screen read again
-// shows it, and the base beside it. A promise's schedule changed on its memory. Skipped, saying so, where the
+// shows it, and the base beside it. A promise's schedule changed on its memory. The host is built once and one server
+// answers its files and the stand-in. Skipped, saying so, where the
 // Chromium playwright-core pins is not on the machine; installed in client/ by
 // `PLAYWRIGHT_SKIP_BROWSER_GC=1 bun node_modules/playwright-core/cli.js install chromium`.
 
@@ -36,6 +35,7 @@ if (!ready) {
 
 const CLIENT = new URL("../..", import.meta.url).pathname;
 const HOST = new URL("./host", import.meta.url).pathname;
+const BUILT = `${CLIENT}node_modules/.cache/brain-browser-host/output/public`;
 const RELAY = "/relay/brain";
 const WORDS = JSON.parse(readFileSync(new URL("../../i18n/locales/ko.json", import.meta.url), "utf8")) as {
   brain: {
@@ -116,6 +116,7 @@ function seed(): void {
   reads = [];
   keptFrom = null;
   fixedElsewhere = null;
+  brainsHeld = null;
 }
 
 function memoryOf(row: Row): Record<string, unknown> {
@@ -181,42 +182,40 @@ function reading(): Record<string, unknown> {
   return { words: "Every day.", turns: [{ at: AT, shown: "Mon 2027-01-04 09:00 +00:00", turn: AT, unconfirmed: false }], then: "more" };
 }
 
-function json(route: Route, body: unknown): Promise<void> {
-  return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
-}
+const missing = () => new Response(null, { status: 404 });
+const text = (body: string, type: string) => new Response(body, { headers: { "content-type": type } });
 
 // The row the stand-in keeps from a writer, kept as a row a service left is kept: the write is refused with the
 // brain's conflict, its sentence naming the holder, and from that moment the row answers `heldBy`, as a row does
 // once its holder has declared it (docs/design.md, 「What a holder leaves」).
 let keptFrom: number | null = null;
 
-function refusal(route: Route, id: number): Promise<void> {
+function refusal(id: number): Response {
   rows.find((row) => row.id === id)!.heldBy = "application-a";
 
-  return route.fulfill({
-    status: 409,
-    contentType: "application/json",
-    body: JSON.stringify({
-      code: "conflict",
-      error: `Memory ${id} is held by "application-a", which move may neither change nor close.`
-    })
-  });
+  return Response.json(
+    { code: "conflict", error: `Memory ${id} is held by "application-a", which move may neither change nor close.` },
+    { status: 409 }
+  );
 }
 
 // The row another writer fixes while the screen still shows it unfixed: its move is refused as the brain refuses a
 // fixed row's, and it answers `fixed` from then on.
 let fixedElsewhere: number | null = null;
 
-async function answer(route: Route): Promise<void> {
-  const request = route.request();
-  const url = new URL(request.url());
+// While set, the list of brains is answered only once it resolves.
+let brainsHeld: Promise<void> | null = null;
+
+async function answer(request: Request): Promise<Response> {
+  const url = new URL(request.url);
   const path = url.pathname.slice(RELAY.length);
-  const method = request.method();
+  const method = request.method;
 
   if (method === "GET") reads.push({ path, query: url.searchParams });
 
   if (method !== "GET") {
-    const body = (request.postDataJSON() ?? {}) as Record<string, unknown>;
+    const sent = await request.text();
+    const body = (sent === "" ? {} : JSON.parse(sent)) as Record<string, unknown>;
 
     writes.push({ method, path, body });
 
@@ -226,23 +225,19 @@ async function answer(route: Route): Promise<void> {
     if (method === "POST" && version !== null) {
       const id = Number(version[1]);
 
-      if (id === keptFrom) return refusal(route, id);
+      if (id === keptFrom) return refusal(id);
 
-      return json(route, memoryOf(versioned(id, body)));
+      return Response.json(memoryOf(versioned(id, body)));
     }
 
     const moved = /^\/brains\/1\/memories\/(\d+)$/.exec(path);
 
-    if (method === "PATCH" && moved !== null && Number(moved[1]) === keptFrom) return refusal(route, Number(moved[1]));
+    if (method === "PATCH" && moved !== null && Number(moved[1]) === keptFrom) return refusal(Number(moved[1]));
 
     if (method === "PATCH" && moved !== null && Number(moved[1]) === fixedElsewhere) {
       rows.find((row) => row.id === fixedElsewhere)!.fixed = true;
 
-      return route.fulfill({
-        status: 409,
-        contentType: "application/json",
-        body: JSON.stringify({ code: "conflict", error: `Memory ${fixedElsewhere} is fixed.` })
-      });
+      return Response.json({ code: "conflict", error: `Memory ${fixedElsewhere} is fixed.` }, { status: 409 });
     }
 
     const fix = /^\/brains\/1\/memories\/(\d+)\/fixed$/.exec(path);
@@ -252,22 +247,22 @@ async function answer(route: Route): Promise<void> {
 
       row.fixed = method === "PUT";
 
-      return json(route, memoryOf(row));
+      return Response.json(memoryOf(row));
     }
 
-    if (method === "POST" && path === "/schedule-previews") return json(route, reading());
+    if (method === "POST" && path === "/schedule-previews") return Response.json(reading());
 
-    if (method === "POST" && path === "/brains/1/similar") return json(route, { memories: rows.filter((row) => row.fixed).map(memoryOf), nodes: [] });
+    if (method === "POST" && path === "/brains/1/similar") return Response.json({ memories: rows.filter((row) => row.fixed).map(memoryOf), nodes: [] });
 
     if (method === "PATCH" && layer !== null) {
       const changed = layers.find((one) => one.id === Number(layer[1]))!;
 
       changed.position = typeof body.position === "number" ? body.position : changed.position;
 
-      return json(route, layerOf(changed));
+      return Response.json(layerOf(changed));
     }
 
-    return route.fulfill({ status: 404 });
+    return missing();
   }
 
   const promise = /^\/brains\/1\/memories\/(\d+)\/schedule$/.exec(path);
@@ -275,7 +270,7 @@ async function answer(route: Route): Promise<void> {
   if (promise !== null) {
     const row = rows.find((one) => one.id === Number(promise[1]))!;
 
-    return json(route, { memoryId: row.id, lineageId: row.id, schedule: row.schedule, nextAt: AT, standing: "due", reading: reading(), tellings: [] });
+    return Response.json({ memoryId: row.id, lineageId: row.id, schedule: row.schedule, nextAt: AT, standing: "due", reading: reading(), tellings: [] });
   }
 
   // One row of this brain and its lineage, as the row view reads them, under whatever id a test seeds.
@@ -284,18 +279,19 @@ async function answer(route: Route): Promise<void> {
   if (one !== null) {
     const found = rows.find((row) => row.id === Number(one[2]));
 
-    if (found === undefined) return route.fulfill({ status: 404 });
+    if (found === undefined) return missing();
 
-    return json(route, one[1] === "lineages" ? [memoryOf(found)] : memoryOf(found));
+    return Response.json(one[1] === "lineages" ? [memoryOf(found)] : memoryOf(found));
   }
 
   switch (path) {
     case "/events":
       // A stream that names an hour to wait before it is opened again, so the page holds no stream and reads afresh
       // only when the test loads it.
-      return route.fulfill({ status: 200, contentType: "text/event-stream", body: "retry: 3600000\n\n" });
+      return text("retry: 3600000\n\n", "text/event-stream");
     case "/brains":
-      return json(route, {
+      await brainsHeld;
+      return Response.json({
         items: [
           { id: 1, kind: "agent", accountKey: "account-a", agentKey: "writer-a", name: "brain-a", createdAt: AT },
           { id: 2, kind: "org", accountKey: "platform", agentKey: "platform", name: "base", createdAt: AT }
@@ -303,39 +299,39 @@ async function answer(route: Route): Promise<void> {
         more: false
       });
     case "/brains/2/layers":
-      return json(route, { items: [{ ...layerOf({ id: 21, name: "rules", position: 1 }), brainId: 2 }], more: false });
+      return Response.json({ items: [{ ...layerOf({ id: 21, name: "rules", position: 1 }), brainId: 2 }], more: false });
     case "/brains/2/subjects":
-      return json(route, { items: [], more: false });
+      return Response.json({ items: [], more: false });
     case "/brains/2/types":
-      return json(route, { items: [{ type: "tip", reserved: false, count: 1 }], more: false });
+      return Response.json({ items: [{ type: "tip", reserved: false, count: 1 }], more: false });
     case "/brains/2/tallies":
-      return json(route, []);
+      return Response.json([]);
     case "/brains/2/memories":
-      return json(route, { items: [orgMemory()], more: false });
+      return Response.json({ items: [orgMemory()], more: false });
     case "/brains/2/memories/201":
-      return json(route, orgMemory());
+      return Response.json(orgMemory());
     case "/brains/2/lineages/201":
-      return json(route, [orgMemory()]);
+      return Response.json([orgMemory()]);
     case "/brains/1/layers":
-      return json(route, { items: [...layers].sort(byPosition).map(layerOf), more: false });
+      return Response.json({ items: [...layers].sort(byPosition).map(layerOf), more: false });
     case "/brains/1/subjects":
     case "/brains/1/types":
-      return json(route, { items: [], more: false });
+      return Response.json({ items: [], more: false });
     case "/brains/1/tallies":
-      return json(route, []);
+      return Response.json([]);
     case "/brains/1/memories":
-      return json(route, { items: listed(url.searchParams).map(memoryOf), more: false });
+      return Response.json({ items: listed(url.searchParams).map(memoryOf), more: false });
     case "/brains/1/schedules":
-      return json(route, {
+      return Response.json({
         items: rows
           .filter((row) => row.schedule !== undefined && row.status === "active")
           .map((row) => ({ memoryId: row.id, lineageId: row.id, text: row.text, schedule: row.schedule, nextAt: AT, standing: "due" })),
         more: false
       });
     case "/brains/1/persona":
-      return route.fulfill({ status: 200, contentType: "text/plain", body: listed(new URLSearchParams("type=persona&layerId=1")).map((row) => row.text).join("\n\n") });
+      return text(listed(new URLSearchParams("type=persona&layerId=1")).map((row) => row.text).join("\n\n"), "text/plain");
     default:
-      return route.fulfill({ status: 404 });
+      return missing();
   }
 }
 
@@ -343,18 +339,36 @@ async function answer(route: Route): Promise<void> {
 
 const WIDE = { width: 1400, height: 900 };
 
-let host: ChildProcess | null = null;
+let server: ReturnType<typeof Bun.serve>;
 let origin = "";
 let browser: Browser;
 let page: Page;
 
-function freePort(): number {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = server.port!;
+async function build(): Promise<void> {
+  const nuxi = [process.execPath, "--bun", `${CLIENT}node_modules/.bin/nuxi`, "build", HOST];
+  const building = Bun.spawn(nuxi, {
+    cwd: CLIENT,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, NODE_ENV: "production", NUXT_TELEMETRY_DISABLED: "1", NUXT_IGNORE_LOCK: "1" }
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(building.stdout).text(),
+    new Response(building.stderr).text(),
+    building.exited
+  ]);
 
-  void server.stop(true);
+  if (code !== 0) throw new Error(`the screen's host did not build (exit ${code}); it said:\n${`${out}${err}`.slice(-4000)}`);
+}
 
-  return port;
+async function serve(request: Request): Promise<Response> {
+  const { pathname } = new URL(request.url);
+
+  if (pathname.startsWith(`${RELAY}/`)) return answer(request);
+
+  const file = Bun.file(`${BUILT}${pathname}`);
+
+  return new Response((await file.exists()) ? file : Bun.file(`${BUILT}/200.html`));
 }
 
 async function until(holds: () => boolean | Promise<boolean>, what: string, ms = 15_000): Promise<void> {
@@ -367,16 +381,14 @@ async function until(holds: () => boolean | Promise<boolean>, what: string, ms =
   }
 }
 
-async function answers(address: string): Promise<boolean> {
-  try {
-    return (await fetch(address)).ok;
-  } catch {
-    return false;
-  }
+// Until the brains are listed the screen offers no write, so an agent brain's page is read once it does.
+async function visit(place: string): Promise<void> {
+  await page.goto(`${origin}/brain/1/${place}`, { waitUntil: "load" });
+  await page.waitForSelector(`button[aria-label="${WORDS.brain.action.create}"]:enabled`);
 }
 
 async function open(place: string): Promise<void> {
-  await page.goto(`${origin}/brain/1/book${place}`, { waitUntil: "load" });
+  await visit(`book${place}`);
   await page.waitForSelector("[data-piece]");
   await page.waitForSelector("[data-layer]");
   // The index's items unfold as its first page lands; a pointer taken to a row mid-unfold lands on another.
@@ -410,7 +422,7 @@ async function settledLines(selector: string, expected: string[]): Promise<strin
     read = await lines(selector);
 
     return JSON.stringify(read) === JSON.stringify(expected);
-  }, "the line", 2_000).catch(() => undefined);
+  }, "the line").catch(() => undefined);
 
   return read;
 }
@@ -445,56 +457,20 @@ async function bring(row: Locator, at: "upper" | "middle"): Promise<void> {
 
 describe.skipIf(!ready)("the brain's screen in a browser", () => {
   beforeAll(async () => {
-    const port = freePort();
-
-    origin = `http://127.0.0.1:${port}`;
-    // Run by Bun itself, in a process group of its own, so the host and everything it starts go down together; what
-    // it says is kept for the message of a start that fails. A shell stands at the group's head and ends the whole
-    // group once its input closes, which it does the moment this run ends however it ends, so a run killed from
-    // outside leaves no host behind. Nuxt's dev server locks its build folder, and a host an older run left alive
-    // still holds that lock while it serves nothing; the machine's turn runs one browser test at a time, so the host
-    // starts past the lock rather than refusing the run.
-    const nuxi = [process.execPath, "--bun", `${CLIENT}node_modules/.bin/nuxi`, "dev", HOST];
-
-    host = spawn("sh", ["-c", '"$@" & read -r _; kill 0', "sh", ...nuxi, "--host", "127.0.0.1", "--port", String(port)], {
-      cwd: CLIENT,
-      detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, NUXT_TELEMETRY_DISABLED: "1", NUXT_IGNORE_LOCK: "1" }
-    });
-
-    let said = "";
-
-    host.stdout?.on("data", (chunk) => (said = (said + chunk).slice(-4000)));
-    host.stderr?.on("data", (chunk) => (said = (said + chunk).slice(-4000)));
-    await until(() => answers(`${origin}/brain/1`), "the screen's host", 120_000).catch((error: Error) => {
-      throw new Error(`${error.message}; it said:\n${said}`);
-    });
-
+    await build();
+    server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: serve });
+    origin = `http://127.0.0.1:${server.port}`;
     browser = await chromium.launch();
 
     const context = await browser.newContext({ viewport: WIDE });
 
     await context.addCookies([{ name: "nuxt-color-mode", value: "light", url: origin }]);
     page = await context.newPage();
-    await page.route((url) => url.pathname.startsWith(`${RELAY}/`), answer);
-
-    // The first load compiles the screen and may reload once its dependencies are bundled.
-    seed();
-    await page.goto(`${origin}/brain/1/book?layer=2`, { waitUntil: "load", timeout: 120_000 });
-    await page.waitForSelector("[data-piece]", { timeout: 120_000 });
   }, 300_000);
 
   afterAll(async () => {
     await browser?.close();
-
-    if (host?.pid !== undefined) {
-      try {
-        process.kill(-host.pid, "SIGTERM");
-      } catch {
-        // Already gone.
-      }
-    }
+    await server?.stop(true);
   });
 
   beforeEach(seed);
@@ -550,13 +526,13 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
 
       await pick(piece("lore one"));
       await bring(layerRow("notes"), "middle");
-      expect(await ringed(layerRow("notes"))).toBe(true);
+      await until(() => ringed(layerRow("notes")), "the ring on the layer");
       expect(await settledLines("[data-piece]", ["", "", "", ""])).toEqual(["", "", "", ""]);
 
       await page.mouse.up();
       await until(() => writes.length === 1, "the piece's write");
       expect(writes[0]!.body).toMatchObject({ layerId: 3 });
-      expect(await ringed(layerRow("notes"))).toBe(false);
+      await until(async () => !(await ringed(layerRow("notes"))), "the ring taken off the layer");
 
       await open("?layer=2");
       expect(await shown()).toEqual(["lore two", "lore three", "lore four"]);
@@ -571,7 +547,7 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
 
       await pick(piece("persona one"));
       await bring(page.locator("[data-unfiled]"), "middle");
-      expect(await ringed(page.locator("[data-unfiled] button"))).toBe(true);
+      await until(() => ringed(page.locator("[data-unfiled] button")), "the ring on the unfiled");
       await page.mouse.up();
       await asked.waitFor();
       expect(await asked.innerText()).toContain(WORDS.brain.title.persona_save!);
@@ -611,9 +587,14 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
       expect(await layerRow("rules").getAttribute("draggable")).toBe("false");
       expect(await button(WORDS.brain.action.describe!).count()).toBe(0);
 
-      // The memory open holds no edit and no status move.
+      // The memory open holds no edit and no status move, before the brain's kind is known and after.
+      const brainsListed = Promise.withResolvers<void>();
+      brainsHeld = brainsListed.promise;
       await page.goto(`${origin}/brain/2/list?memory=201`, { waitUntil: "load" });
       await button(WORDS.brain.action.all_versions!).waitFor();
+      expect(await button(WORDS.brain.action.edit!).count()).toBe(0);
+      brainsListed.resolve();
+      await button(said).waitFor();
       expect(await button(WORDS.brain.action.edit!).count()).toBe(0);
       for (const move of ["approve", "confirm", "done", "invalidate", "retract", "restore"]) {
         expect({ move, shown: await page.getByRole("button", { name: WORDS.brain.action[move]!, exact: true }).count() }).toEqual({ move, shown: 0 });
@@ -636,7 +617,7 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
         heldBy: "application-a"
       });
 
-      await page.goto(`${origin}/brain/1/list`, { waitUntil: "load" });
+      await visit("list");
 
       const line = page.locator("tr", { hasText: HELD_TEXT });
       await line.first().waitFor();
@@ -660,7 +641,7 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
       }
 
       // In the layer view it is read: it is carried nowhere, and no place is made that would move it.
-      await page.goto(`${origin}/brain/1/book?layer=3`, { waitUntil: "load" });
+      await visit("book?layer=3");
       const piece = page.locator("[data-piece]", { hasText: HELD_TEXT });
       await piece.first().waitFor();
       expect(await piece.locator("[data-held]").count()).toBe(1);
@@ -673,7 +654,7 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
       rows.push({ id: 91, type: "lore", text: KEEPING, layerId: null, position: 1, status: "pending" });
       keptFrom = 91;
 
-      await page.goto(`${origin}/brain/1/list`, { waitUntil: "load" });
+      await visit("list");
       await page.getByText(KEEPING).first().waitFor();
 
       await page.getByText(KEEPING).first().click();
@@ -721,7 +702,7 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
     test("the row carries its mark and offers no edit and no end until its fix is lifted", async () => {
       rows.push({ id: 92, type: "lore", text: FIXED_TEXT, layerId: null, position: 0, status: "active", fixed: true });
 
-      await page.goto(`${origin}/brain/1/list`, { waitUntil: "load" });
+      await visit("list");
 
       const line = page.locator("tr", { hasText: FIXED_TEXT });
       await line.first().waitFor();
@@ -791,7 +772,7 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
       rows.push({ id: 93, type: "lore", text: FIXED_TEXT, layerId: null, position: 0, status: "active" });
       fixedElsewhere = 93;
 
-      await page.goto(`${origin}/brain/1/list`, { waitUntil: "load" });
+      await visit("list");
       await page.getByText(FIXED_TEXT).first().click();
       await control(WORDS.brain.action.done!).click();
 
@@ -815,7 +796,7 @@ describe.skipIf(!ready)("the brain's screen in a browser", () => {
 
       rows.push({ id: 94, type: "lore", text: "Water the plants.", layerId: 3, position: 9, status: "active", schedule });
 
-      await page.goto(`${origin}/brain/1/list?memory=94`, { waitUntil: "load" });
+      await visit("list?memory=94");
       await page.locator("[data-schedule-edit]").click();
 
       const dialog = page.getByRole("dialog");

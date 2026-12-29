@@ -4,4 +4,5 @@
 /client/.nuxt
 /client/.output
 /client/tests/browser/host/node_modules
+/client/tests/browser/host/dist
 .graph/

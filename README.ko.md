@@ -59,8 +59,8 @@ bun run --cwd client check
 테스트는 `BMO_TEST_POSTGRES`가 가리키는 PostgreSQL 서버에, 지정이 없으면 bmo-testbed의 테스트 서버에
 자체 데이터베이스를 만들고, 그 서버가 없으면 이유를 말하며 멈춥니다.
 `client/tests/browser/` 아래의 콘솔 번들 테스트는 playwright-core로 실제 Chromium에서
-화면을 조작합니다. 화면은 `client/tests/browser/host/` 아래의 Nuxt 호스트에 단독으로 올라가고, 브레인의 라우트는
-테스트 안의 대역이 응답합니다. playwright-core가 고정한 브라우저가 머신에 없으면 이 테스트들은 그렇다고 알리고
+화면을 조작합니다. 화면은 `client/tests/browser/host/` 아래의 Nuxt 호스트에 단독으로 올라갑니다. 이 호스트는 정적 파일로
+한 번 빌드되고, 테스트가 그 파일을 브레인의 라우트에 응답하는 대역과 함께 내줍니다. playwright-core가 고정한 브라우저가 머신에 없으면 이 테스트들은 그렇다고 알리고
 건너뜁니다. 브라우저는 `client/`에서
 `PLAYWRIGHT_SKIP_BROWSER_GC=1 bun node_modules/playwright-core/cli.js install chromium`
 명령으로 설치합니다.

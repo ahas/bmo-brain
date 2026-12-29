@@ -102,12 +102,12 @@
           <ActionGroup class="ms-auto" :actions="screenActions" />
           <!-- The screen's one create button, its last cell, and on a phone floating over the view instead; its
                press and its key drop the menu of what it makes. -->
-          <UDropdownMenu :items="createItems" :disabled="!creatable" :content="createMenu">
+          <UDropdownMenu :items="createItems" :disabled="!writable" :content="createMenu">
             <CreateButton
               ref="create"
               :class="{ 'ms-auto': screenActions.length === 0 }"
               :label="orgChosen ? t('brain.hint.org_read_only') : t('brain.action.create')"
-              :disabled="!creatable"
+              :disabled="!writable"
             />
           </UDropdownMenu>
         </ToolBar>
@@ -158,14 +158,14 @@
         </USplitter>
 
         <BrainTeach
-          v-if="place.brainId !== null && !orgChosen"
+          v-if="place.brainId !== null && writable"
           v-model:open="teachOpen"
           :brain-id="place.brainId"
           :layers="layerList"
           :narrow="narrow"
           @taught="taught"
         />
-        <BrainLayerAdd v-if="place.brainId !== null && !orgChosen" v-model:open="layerAddOpen" :brain-id="place.brainId" @added="reread" />
+        <BrainLayerAdd v-if="place.brainId !== null && writable" v-model:open="layerAddOpen" :brain-id="place.brainId" @added="reread" />
       </div>
     </template>
   </UDashboardPanel>
@@ -372,12 +372,15 @@ const wordsInput = computed(() => ({
   onChange: (event: Event) => go({ q: (event.target as HTMLInputElement).value, memory: null })
 }));
 
+// The kind of the brain chosen, unknown until the brains are listed.
+const chosenKind = computed(() => (brainList.value ?? []).find((brain) => brain.id === place.value.brainId)?.kind);
+
 // Whether the brain chosen is an org brain, the base among them, which the screen reads and never writes: it is
 // written on the console's organisation screen (docs/design.md, 「The screen」).
-const orgChosen = computed(() => (brainList.value ?? []).find((brain) => brain.id === place.value.brainId)?.kind === "org");
+const orgChosen = computed(() => chosenKind.value === "org");
 
-// Whether the create button makes anything: a brain is chosen and it is an agent's.
-const creatable = computed(() => place.value.brainId !== null && !orgChosen.value);
+// Whether the screen offers writes: the brain chosen is known, and it is no org brain.
+const writable = computed(() => chosenKind.value !== undefined && !orgChosen.value);
 
 const viewItems = computed(() =>
   (
@@ -1072,7 +1075,7 @@ const indexProps = computed(() => ({
   subjectCounts: subjectCounts.value,
   types: typeList.value,
   place: place.value,
-  readOnly: orgChosen.value,
+  readOnly: !writable.value,
   more: { layers: layers.more.value, subjects: subjects.more.value, types: types.more.value },
   busy: { layers: layers.busy.value, subjects: subjects.busy.value, types: types.busy.value },
   next: readNext,
@@ -1085,7 +1088,7 @@ const rowProps = computed(() => ({
   layers: layerList.value,
   subjectNames: subjectNames.value,
   changes: changes.value,
-  readOnly: orgChosen.value
+  readOnly: !writable.value
 }));
 
 const viewPart = computed(() => {
@@ -1144,7 +1147,7 @@ const viewProps = computed(() => {
         layers: layerList.value,
         layer: place.value.layer,
         filter: filterOf(place.value),
-        readOnly: orgChosen.value,
+        readOnly: !writable.value,
         onOpen: openMemory,
         onChanged: reread
       };
@@ -1153,7 +1156,7 @@ const viewProps = computed(() => {
         ...common,
         nodeId: place.value.node,
         q: place.value.q,
-        readOnly: orgChosen.value,
+        readOnly: !writable.value,
         onNode: (node: number | null) => go({ node, memory: null }),
         onOpen: openMemory,
         onChanged: reread

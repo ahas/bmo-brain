@@ -63,8 +63,9 @@ bun run --cwd client check
 テストは `BMO_TEST_POSTGRES` が指す PostgreSQL サーバー（指定がなければ bmo-testbed のテストサーバー）に自前の
 データベースを作り、そのサーバーがなければ理由を示して停止します。
 `client/tests/browser/` 以下のコンソールバンドルのテストは、playwright-core を通じて
-実際の Chromium で画面を操作します。画面は `client/tests/browser/host/` 以下の Nuxt ホストに単独で載せられ、
-ブレインのルートにはテスト内のスタンドインが応答します。playwright-core が固定しているブラウザーがマシンに
+実際の Chromium で画面を操作します。画面は `client/tests/browser/host/` 以下の Nuxt ホストに単独で載せられます。
+このホストは静的ファイルに一度だけビルドされ、テストがそのファイルを、ブレインのルートに応答するスタンドインと
+あわせて配信します。playwright-core が固定しているブラウザーがマシンに
 なければ、これらのテストはその旨を表示してスキップされます。ブラウザーは `client/` で
 `PLAYWRIGHT_SKIP_BROWSER_GC=1 bun node_modules/playwright-core/cli.js install chromium`
 を実行してインストールします。

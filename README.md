@@ -64,7 +64,8 @@ bun run --cwd client check
 The tests make their own databases on the PostgreSQL server `BMO_TEST_POSTGRES` names, the testbed's own test
 server where it names none, and stop with the reason where that server is not there. The console bundle's
 tests under `client/tests/browser/` drive the screen in a real Chromium through playwright-core, the screen stood alone
-on the Nuxt host under `client/tests/browser/host/` and the brain's routes answered by a stand-in in the test;
+on the Nuxt host under `client/tests/browser/host/`, built once to static files that the test serves beside a
+stand-in answering the brain's routes;
 they are skipped, saying so, where the browser playwright-core pins is not on the machine; in `client/`,
 `PLAYWRIGHT_SKIP_BROWSER_GC=1 bun node_modules/playwright-core/cli.js install chromium`
 installs it.

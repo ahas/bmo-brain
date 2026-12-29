@@ -1433,7 +1433,7 @@ console bundle contract and served by the brain itself (`docs/boundary-api.md`, 
   muted line under the heading of every view says that an org brain is read here and written on the console's
   organisation screen, 조직 → 조직 기억 in the Korean pack (bmo-web's `docs/web.md`, 「조직 기억」), whose server
   writes it under the console's key, or the brain's service token where the key is refused, with the writer's
-  standing. The rule is the screen's: the routes
+  standing. Until the brains are listed no kind is known, and the screen offers no write. The rule is the screen's: the routes
   answer an org brain's writes as 「Org brains」 states. An agent's brain is written here as stated below.
 - **One title bar, holding only the name.** The screen's route asks for the console's one title bar (bmo-ui's
   `docs/console-bundles.md`, 「The title bar」). Under a console that offers it, the screen draws no bar of its
