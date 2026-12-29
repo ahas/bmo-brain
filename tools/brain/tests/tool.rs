@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 
 use crate::scratch::Scratch;
+use crate::unheard::unheard_address;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const TOKEN: &str = "the-brain-token";
@@ -1217,7 +1218,11 @@ impl AgencyRoot {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("env/identity")).unwrap();
     std::fs::write(root.join(brain_tool_session::KEY_FILE), UNIT_KEY).unwrap();
-    std::fs::write(root.join("env/agency.env"), format!("AGENCY_CONTROL_PORT={port}\n")).unwrap();
+    std::fs::write(
+      root.join("env/agency.env"),
+      format!("AGENCY_CONTROL_PORT={port}\nAGENCY_WAIT_MS=60000\n"),
+    )
+    .unwrap();
     Self(root)
   }
 
@@ -1421,13 +1426,12 @@ async fn a_block_of_the_agents_and_its_partners_memories_keeps_the_bound_on_char
 async fn an_agency_answering_404_or_nothing_leaves_the_agents_own_memories_alone() {
   let served = Served::new().await;
   let (port, _, serving) = paired().await;
-  // A port nothing listens on once its listener is dropped.
-  let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+  let (_held, closed) = unheard_address();
 
   holding(&served, "account-d", "agent-d", &[("Own kiln tip.", json!([]))]).await;
   holding(&served, "account-b", "agent-b", &[("Paired kiln tip.", json!([]))]).await;
 
-  for (name, port) in [("unknown", port), ("closed", closed)] {
+  for (name, port) in [("unknown", port), ("closed", closed.port())] {
     let root = AgencyRoot::new(name, port);
     let listed = called_under(&served, "brain_list", json!({}), root.session("agent-d", "run-1"));
 

@@ -12,9 +12,11 @@ use brain_tool_session::{Session, data_root, env_lines, unit_key, variable};
 pub const ENV_FILE: &str = "env/agency.env";
 pub const PORT_VARIABLE: &str = "AGENCY_CONTROL_PORT";
 const PORT: &str = "3220";
+/// The variable that names how long agency is waited for, in milliseconds.
+const WAIT_VARIABLE: &str = "AGENCY_WAIT_MS";
 
-/// How long agency is waited for: a reading answers with the agent's own memories rather than hang on it, well
-/// inside the 5 seconds agency's step hook waits for a recall.
+/// How long agency is waited for where `AGENCY_WAIT_MS` names none: a reading answers with the agent's own
+/// memories rather than hang on it, well inside the 5 seconds agency's step hook waits for a recall.
 const WAIT: Duration = Duration::from_secs(1);
 
 /// One agent whose brain this one reads: its name, and the account its brain is filed under.
@@ -50,14 +52,19 @@ async fn read(session: &Session, agent: &str) -> Option<Vec<Partner>> {
     return None;
   }
 
-  let port = variable(PORT_VARIABLE, &env_lines(&file)).unwrap_or_else(|| PORT.to_owned());
+  let lines = env_lines(&file);
+  let port = variable(PORT_VARIABLE, &lines).unwrap_or_else(|| PORT.to_owned());
+  let wait = match variable(WAIT_VARIABLE, &lines) {
+    Some(millis) => Duration::from_millis(millis.parse().ok()?),
+    None => WAIT,
+  };
   let key = unit_key(&root)?;
   let base = format!("http://127.0.0.1:{port}");
   let mut url = reqwest::Url::parse(&base).ok()?;
 
   url.path_segments_mut().ok()?.extend(["supervisors", agent, "memory-shares"]);
 
-  let http = bmo_app_transport::apply(reqwest::Client::builder().timeout(WAIT), &base).build().ok()?;
+  let http = bmo_app_transport::apply(reqwest::Client::builder().timeout(wait), &base).build().ok()?;
   let answer = http.get(url).bearer_auth(key).send().await.ok()?.error_for_status().ok()?;
   let shares: Shares = answer.json().await.ok()?;
 

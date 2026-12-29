@@ -3,6 +3,7 @@
 
 use crate::support;
 
+use bmo_brain::receiver::WAIT;
 use bmo_brain::waker;
 use bmo_brain_client::{
   AnchorBody, MemoryMerge, MemoryMove, MemoryStatus, MemoryVersion, NewMemory, Occurrence, PersonJoin,
@@ -12,7 +13,7 @@ use chrono::DateTime;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 use support::receiver::{PRIVATE_ROOM, SILENT, StandIn};
-use support::{Served, brain_for, brain_of, console, locked_out, refused, subject, until};
+use support::{Served, brain_for, brain_of, console, later, locked_out, refused, subject, until};
 
 const MINUTE: i64 = 60 * 1000;
 const HOUR: i64 = 60 * MINUTE;
@@ -369,18 +370,22 @@ async fn turns_passed_while_off_are_told_once_and_the_last_closes_the_promise() 
 async fn a_receiver_long_away_is_told_once_under_one_kind_and_then_of_the_rest_together() {
   let world = World::new().await;
   let memory = world.promise("Water the plants", daily()).await;
-  let waiting = world.receiver.impatient();
+  let receiver = world.receiver.receiver();
   let store = &world.served.store;
 
   world.receiver.answers(503);
   store.ring(moment(1, "09:00")).await.unwrap();
-  waker::deliver(store, &waiting, moment(1, "09:00")).await.unwrap();
+  waker::deliver(store, &receiver, moment(1, "09:00")).await.unwrap();
   // Not yet due to be tried again.
-  waker::deliver(store, &waiting, moment(1, "09:00") + 1).await.unwrap();
+  waker::deliver(store, &receiver, moment(1, "09:00") + 1).await.unwrap();
   assert_eq!(world.receiver.asked().len(), 1);
   world.receiver.answers(SILENT);
   store.ring(moment(2, "09:00")).await.unwrap();
-  waker::deliver(store, &waiting, moment(2, "09:00")).await.unwrap();
+  let (sent, ()) = tokio::join!(waker::deliver(store, &receiver, moment(2, "09:00")), async {
+    until(|| world.receiver.asked().len() == 2).await;
+    later(WAIT.as_secs() + 1).await;
+  });
+  sent.unwrap();
   let telling = world.status(memory).await.tellings[0].clone();
   assert!(telling.told_at.is_none() && telling.failure.unwrap().contains("did not answer"));
 

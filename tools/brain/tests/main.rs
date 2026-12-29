@@ -6,6 +6,8 @@
 #[allow(dead_code)]
 #[path = "../../../tests/support/scratch.rs"]
 mod scratch;
+#[path = "../../../tests/support/unheard.rs"]
+mod unheard;
 
 mod key;
 mod tool;

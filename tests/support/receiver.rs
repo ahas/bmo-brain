@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -87,14 +86,6 @@ impl StandIn {
     Receiver {
       data_root: self.root.clone(),
       wait: WAIT,
-    }
-  }
-
-  /// The receiver waited on so briefly that a silent one is given up on at once.
-  pub fn impatient(&self) -> Receiver {
-    Receiver {
-      wait: Duration::from_millis(200),
-      ..self.receiver()
     }
   }
 

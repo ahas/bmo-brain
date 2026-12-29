@@ -7,10 +7,12 @@ pub mod receiver;
 mod reranker;
 pub mod schedule;
 mod scratch;
+mod unheard;
 
 pub use account::Account;
 pub use classifier::Chat;
 pub use reranker::Reranking;
+pub use unheard::unheard_address;
 
 /// The clock moved on by these seconds, none of them waited.
 pub async fn later(seconds: u64) {

@@ -8,7 +8,7 @@ use crate::vectors::Gateway;
 use bmo_brain_client::{
   BrainClient, NewBrain, NewMemory, Recall, RecallAsk, RecallState, Rules, SubjectKey,
 };
-use support::{Reranking, Served, later, until};
+use support::{Reranking, Served, later, unheard_address, until};
 
 /// The rules with a recall's time far past what a busy machine takes, so the reranker is always asked.
 fn rules() -> Rules {
@@ -148,12 +148,9 @@ async fn the_reranker_is_given_the_first_rows_alone_and_an_even_fall_of_scores_c
 async fn where_no_reranker_answers_the_threshold_alone_stands() {
   let gateway = Reranking::new().await;
   gateway.refuse();
-  let gone = {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    format!("http://{}", listener.local_addr().unwrap())
-  };
+  let (_held, gone) = unheard_address();
   let mut unanswered = gateway.config();
-  unanswered.address = gone;
+  unanswered.address = format!("http://{gone}");
   for (served, named, fails) in [
     (Served::new().await, false, false),
     (Served::reranking(gateway.config(), rules()).await, true, true),
