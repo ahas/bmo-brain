@@ -3,7 +3,7 @@
 //! neither way.
 
 use bmo_brain_client::{
-  BrainClient, Fold, Learning, NewMemory, Only, Recall, RecallAsk, ReviewerChoice, Rules, Source,
+  BrainClient, Fold, Learning, Moment, NewMemory, Only, Recall, RecallAsk, ReviewerChoice, Rules, Source,
   SubjectKey,
 };
 
@@ -17,6 +17,9 @@ fn rules(read_batch: i64) -> Rules {
     recall_ms: 60_000,
     read_retry_ms: 0,
     read_batch,
+    // Every ask is read, however close the last one of its session.
+    reads_an_hour: 1_000,
+    read_session_ms: 0,
     ..Rules::default()
   }
 }
@@ -322,9 +325,9 @@ async fn one_question_alone_looks_past_a_refusal_and_each_look_doubles_the_pause
     added(&served, brain, "fact", text).await;
   }
   chat.refuse(Some((503, "road-closed")));
-  // The seconds passed before an ask, and the questions that have arrived once it is done with: all three of the
-  // first, then one look past the first pause, none past as long again, and one past the doubled pause.
-  let asks = [(0, "one car", 3), (61, "two cars", 4), (60, "red car", 4), (61, "old car", 5)];
+  // The seconds passed before an ask, and the questions that have arrived once it is done with: the first of
+  // three alone, then one look past the first pause, none past as long again, and one past the doubled pause.
+  let asks = [(0, "one car", 1), (61, "two cars", 2), (60, "red car", 2), (61, "old car", 3)];
 
   for (at, (seconds, words, asked)) in (1..).zip(asks) {
     later(seconds).await;
@@ -425,7 +428,7 @@ async fn the_asks_past_those_read_at_once_wait_and_are_all_read() {
   for (session, words) in [("a", "one car"), ("b", "two cars"), ("c", "red car"), ("d", "old car")] {
     recalled(&served.client, brain, &turn(session, words)).await;
   }
-  until(|| chat.asked() == 2).await;
+  until(|| chat.asked() == 1).await;
   // Far past what an explained ask is waited for.
   later(60).await;
   chat.release();
@@ -520,4 +523,88 @@ async fn a_reading_judges_fewer_rows_while_another_ask_waits_in_line() {
       .unwrap();
   let expected = [("one car", 2), ("two cars", 2), ("red car", 1)];
   assert_eq!(judged, expected.map(|(words, rows)| (words.to_owned(), rows)));
+}
+
+#[tokio::test]
+async fn an_ask_past_the_hour_s_is_not_sent_until_the_hour_has_room() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let rules = Rules {
+    asks_an_hour: 2,
+    ..rules(10)
+  };
+  let served = Served::reading(gateway.config("stand-in"), chat.config(), rules).await;
+  let brain = brain_of(&served.client).await;
+  added(&served, brain, "fact", "The car is in the shed.").await;
+
+  for (at, words) in (1..).zip(["one car", "two cars", "red car"]) {
+    recalled(&served.client, brain, &turn(words, words)).await;
+    readings_ended(&served, at).await;
+  }
+  assert_eq!((chat.asked(), readings(&served)), (2, (2, 1)));
+  assert_eq!(served.store.reviewer().resting, None);
+
+  later(60 * 60).await;
+  recalled(&served.client, brain, &turn("d", "old car")).await;
+  until(|| chat.asked() == 3).await;
+}
+
+#[tokio::test]
+async fn an_hour_reads_every_message_first_and_a_session_s_step_once() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let rules = Rules {
+    reads_an_hour: 4,
+    read_session_ms: 60 * 60 * 1_000,
+    ..rules(10)
+  };
+  let served = Served::reading(gateway.config("stand-in"), chat.config(), rules).await;
+  let brain = brain_of(&served.client).await;
+  added(&served, brain, "fact", "The car is in the shed.").await;
+
+  let message = |session: &str, words: &str| RecallAsk {
+    moment: Some(Moment::Message),
+    ..turn(session, words)
+  };
+  let asks = [
+    turn("a", "car step one"),
+    turn("a", "car step again"),
+    message("a", "car message one"),
+    turn("b", "car step at the half"),
+    message("a", "car message two"),
+    message("a", "car message three"),
+    message("a", "car message past the hour"),
+  ];
+  for ask in &asks {
+    recalled(&served.client, brain, ask).await;
+  }
+  readings_ended(&served, 4).await;
+
+  let kept: Vec<String> = sqlx::query_scalar("SELECT words FROM asks ORDER BY id")
+    .fetch_all(&served.store.pool)
+    .await
+    .unwrap();
+  assert_eq!(kept, ["car step one", "car message one", "car message two", "car message three"]);
+}
+
+#[tokio::test]
+async fn the_rows_of_an_ask_go_in_one_question() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let rules = Rules {
+    recall_floor: 1_000.0,
+    recall_ms: 60_000,
+    ..Rules::default()
+  };
+  let served = Served::reading(gateway.config("stand-in"), chat.config(), rules).await;
+  let brain = brain_of(&served.client).await;
+  for number in 0..24 {
+    added(&served, brain, "fact", &format!("The car has part {number}.")).await;
+  }
+
+  recalled(&served.client, brain, &turn("a", "the car")).await;
+  readings_ended(&served, 1).await;
+
+  let judged: i32 = sqlx::query_scalar("SELECT cardinality(needed) + cardinality(passed) FROM asks")
+    .fetch_one(&served.store.pool)
+    .await
+    .unwrap();
+  assert_eq!((chat.asked(), judged), (1, 24));
 }

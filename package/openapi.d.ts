@@ -3083,13 +3083,13 @@ export interface components {
             /**
              * Format: int64
              * @description The most past asks one tending checks, the newest of those not yet checked.
-             * @default 150
+             * @default 10
              */
             check_asks: number;
             /**
              * Format: int64
              * @description The rows nearest a checked ask's words, under each way of embedding them, that are put to the model.
-             * @default 110
+             * @default 40
              */
             check_nearest: number;
             /**
@@ -3216,8 +3216,8 @@ export interface components {
             previous_value_days: number;
             /**
              * Format: int64
-             * @description The most rows of one question of that reading, its questions asked at once.
-             * @default 5
+             * @description The most rows of one question of that reading.
+             * @default 24
              */
             read_batch: number;
             /**
@@ -3241,20 +3241,20 @@ export interface components {
             /**
              * Format: int64
              * @description The same where another ask waits.
-             * @default 40
+             * @default 24
              */
             read_rows_busy: number;
             /**
              * Format: int64
              * @description Of an ask with a vector: the most rows, first by score, the reading that follows the answer judges where
              *     no other ask waits in line as it begins.
-             * @default 50
+             * @default 24
              */
             read_rows_quiet: number;
             /**
              * Format: int64
              * @description The most asks read at once; an ask past them waits in line.
-             * @default 8
+             * @default 1
              */
             reads_at_once: number;
             /**

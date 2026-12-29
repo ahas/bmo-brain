@@ -12,15 +12,13 @@ use serde_json::{Value, json};
 
 use super::brains::brain_of;
 use super::moves::Movable;
-use super::readings::{ANSWER_FORM, Candidate, Question, head, listed, picks_schema, prompt};
+use super::readings::{ANSWER_FORM, Candidate, Question, TOKENS_A_ROW, head, listed, picks_schema, prompt};
 use super::vectors::{EMBEDDING_PATIENCE, dot, query_text, unit};
 use super::{Fault, Held, Store, now};
 use crate::classifier::{AT_ONCE, Model, number, numbers};
 
 /// The answer's ceiling, over what the numbers of one question's rows take.
 const ANSWER_TOKENS: i64 = 200;
-/// What each row adds to the last question's ceiling, whose answer may name more rows than it asks for.
-const TOKENS_A_ROW: i64 = 4;
 /// How long one question of a check is waited for: nobody waits for a tending.
 const PATIENCE: Duration = Duration::from_secs(900);
 
@@ -675,8 +673,9 @@ impl Store {
         let words = prompt(&head, &name, &rows, most_chars);
         let model = &model;
         let schema = picks_schema(rows.len(), rows.len());
+        let ceiling = ANSWER_TOKENS + TOKENS_A_ROW * rows.len() as i64;
         asks.push(async move {
-          let picked = model.ask::<Picked>(None, &words, ANSWER_TOKENS, Some(&schema)).await;
+          let picked = model.ask::<Picked>(None, &words, ceiling, Some(&schema)).await;
           picked.map(|picked| (rows, picked))
         });
       }

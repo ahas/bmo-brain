@@ -2,7 +2,7 @@
 //! pause the readings take after the agent's ask is refused. The seat is kept in the database and held in the
 //! process, so a change reaches the next ask.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use bmo_brain_client::{HttpClient, Reviewer, ReviewerChoice};
@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use super::base::BASE_KEY;
 use super::{Fault, Held, Store};
 use crate::base::ClassifierConfig;
-use crate::classifier::{self, Model};
+use crate::classifier::{self, Model, Pace};
 
 /// The agent asked where none is chosen.
 const DEFAULT_AGENT: &str = "reviewer";
@@ -29,6 +29,7 @@ const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 pub(super) struct Seat {
   road: Option<(ClassifierConfig, HttpClient)>,
   state: Mutex<State>,
+  pace: Arc<Pace>,
 }
 
 #[derive(Debug, Default)]
@@ -71,6 +72,7 @@ impl Seat {
     Self {
       road,
       state: Mutex::default(),
+      pace: Arc::default(),
     }
   }
 
@@ -92,9 +94,9 @@ impl Seat {
     self.state().rest.as_ref().is_some_and(|rest| Instant::now() < rest.again_at)
   }
 
-  /// Leave to send a question now and the model it goes to: any while nothing rests, one alone once a pause is
-  /// over.
-  pub(super) fn leave(&self) -> Option<(Leave, Model)> {
+  /// Leave to send a question now and the model it goes to, which gives up past `most` asks an hour: any while
+  /// nothing rests, one alone once a pause is over.
+  pub(super) fn leave(&self, most: i64) -> Option<(Leave, Model)> {
     let (road, http) = self.road.as_ref()?;
     let mut state = self.state();
     if !state.on {
@@ -113,7 +115,8 @@ impl Seat {
       choice: state.choice,
       look,
     };
-    Some((leave, Model::new(http.clone(), road.clone(), state.agent())))
+    let model = Model::new(http.clone(), road.clone(), state.agent(), self.pace.clone(), most, PATIENCE);
+    Some((leave, model.unwaiting()))
   }
 
   /// The ask was refused. The first refusal begins the pause; only the refusal of the latest look doubles it.
@@ -178,8 +181,8 @@ impl Store {
     self.seat.road.is_some() && self.seat.state().on
   }
 
-  /// The model the seat's agent is asked as, each ask waited for at most `patience`; none where nothing is
-  /// reviewed.
+  /// The model the seat's agent is asked as, each ask waited for at most `patience` and one past the hour's asks
+  /// waiting for room; none where nothing is reviewed.
   pub(crate) fn reviewing(&self, patience: Duration) -> Result<Option<Model>, String> {
     let Some((road, _)) = &self.seat.road else {
       return Ok(None);
@@ -191,7 +194,9 @@ impl Store {
       }
       state.agent().to_owned()
     };
-    Ok(Some(Model::new(classifier::client(patience)?, road.clone(), &agent)))
+    let (pace, most) = (self.seat.pace.clone(), self.rules.asks_an_hour);
+    let http = classifier::client(patience)?;
+    Ok(Some(Model::new(http, road.clone(), &agent, pace, most, patience)))
   }
 
   /// The seat read in, made first where none stands: on where the configuration names a `[classifier]` or the

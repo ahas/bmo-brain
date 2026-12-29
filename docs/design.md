@@ -575,12 +575,15 @@ The brain answers a block and a list of what it chose.
   verified and after them the others first by score, `read_rows_quiet` of them where no other ask waits in line as the reading begins and `read_rows_busy` where
   one does, whether the floor cut them or not, those the answer did not rank being ranked first (`rank_turn`
   to an ask, one such ask at a time in the process), are put to the model in questions of `read_batch` rows
-  asked at once, each row by its first `read_chars` characters, with the brain's name, the speaker's `name` memory and the
+  asked one after another, each row by its first `read_chars` characters, with the brain's name, the speaker's `name` memory and the
   words as a message or a step (`moment`; a step where unsaid). Each question is asked again once after a
   failure, `read_retry_ms` later, and each is waited for `read_wait_ms` at most; the rows of one that did not
   answer are neither needed nor passed over. An ask of the same words, subjects and `only` whose questions all
   answered within `read_reuse_ms` gives its result instead.
 - **A refusal rests the reading** (「The reviewer」).
+- **Few asks are picked to be read,** `reads_an_hour` of them in an hour: every message's while there is room,
+  a step's only while the hour has picked under half of them, and one of a session in `read_session_ms`. An
+  ask not picked is not kept.
 - **At most `reads_at_once` asks are read at once and the rest wait in line,** the newest read first. Past
   `reads_waiting` the oldest is given up, and one found to have waited over `read_keep_ms` is given up when its
   turn comes. The line is held in the process, so a restart loses it.
@@ -1159,11 +1162,11 @@ administrator reviews each candidate and decides it.
 - **Nothing decided comes back.** A memory is passed over where the base answers it under any status: by its
   lineage, by the lineage of a memory it replaced, or by the same words from any brain.
 - **Then judged by a model:** each memory left is asked of the reviewer (「The reviewer」)
-  whether it fits any agent of any organisation, as one question with the memory's words and the words of the
-  situations and matters that call it to mind; words that name or let one recognise a person, a conversation or
+  whether it fits any agent of any organisation, ten memories to a question, each judged on its own, with its
+  words and the words of the situations and matters that call it to mind; words that name or let one recognise a person, a conversation or
   a company make it a no. A yes makes it a candidate. A no is kept and the memory is not asked again; an answer
-  that is neither is kept too, and the memory is asked after those never asked. A reviewer that does not answer
-  leaves the memory as it was.
+  that is neither is kept too, and the memory is asked after those never asked. A memory the answer passes by,
+  or one a reviewer did not answer about, is left as it was.
 - **A candidate is a `pending` row of the base:** the memory's type, words, importance, kept subjects and the
   situations and matters it was judged with, each a node of the base under the node's own words, labelled with
   its source's brain, memory and lineage and the model that judged it with its reason, written as the
@@ -1178,7 +1181,7 @@ administrator reviews each candidate and decides it.
   decision is a status move the history keeps.
 - **The service passes on its own** at its start and every half hour. A pass asks about at most 100 memories
   over all the brains, those never asked first, raises none past 50 candidates waiting on a decision, and ends
-  its asking at three asks in a row the model leaves unanswered; a later pass goes on. With no model named it
+  its asking at three questions in a row the model leaves unanswered; a later pass goes on. With no model named it
   asks nothing and counts what waits.
 - **The review says how the last pass came out** (`GET /base/review`): when it ended, the memories still without
   a verdict, the candidates waiting, and why it stopped short where it did.
@@ -1194,6 +1197,9 @@ administrator reviews each candidate and decides it.
   the header `x-bmo-background: 1`. Its provider, model and fallback are the agent's own.
 - **The first start makes the seat:** on where the configuration names a `[classifier]` or the store holds no
   brain but the base, else off.
+- **The process asks little:** one question at a time and `asks_an_hour` in an hour, one asked again counted.
+  Past them a reading is given up, and a tending's or the base's question waits for room; no answer's wait
+  counts the wait for either.
 - **Without it only the review rests.** Off, or with no gateway configured, nothing is asked and a tending is
   refused; recall answers as ever.
 - **A refusal, or a gateway not reached, rests the readings:** no question is sent for a minute, then one alone

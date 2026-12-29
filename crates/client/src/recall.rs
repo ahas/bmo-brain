@@ -323,7 +323,7 @@ pub struct Rules {
   pub read_rows_quiet: i64,
   /// The same where another ask waits.
   pub read_rows_busy: i64,
-  /// The most rows of one question of that reading, its questions asked at once.
+  /// The most rows of one question of that reading.
   pub read_batch: i64,
   /// The most characters of a row's text a question carries.
   pub read_chars: i64,
@@ -345,6 +345,16 @@ pub struct Rules {
   pub read_retry_ms: i64,
   /// For how long, in milliseconds, an ask of the same words and subjects takes a whole reading's result.
   pub read_reuse_ms: i64,
+  /// The most asks picked to be read in an hour; a step is picked only while the hour holds under half of them,
+  /// the rest left to messages.
+  #[serde(skip_serializing)]
+  pub reads_an_hour: i64,
+  /// How long after a session's step is read its next one is not.
+  #[serde(skip_serializing)]
+  pub read_session_ms: i64,
+  /// The most asks of the reviewer's agent an hour takes, over the whole process, one asked again counted.
+  #[serde(skip_serializing)]
+  pub asks_an_hour: i64,
   /// The newest asks read, of each brain, whose vectors are held for the asks like them.
   pub asks_kept: i64,
   /// The newest asks a check verified rows of, of each brain, held beside those.
@@ -486,24 +496,27 @@ impl Default for Rules {
         needed: 1.346,
         passed: -0.613,
       },
-      read_rows_quiet: 50,
-      read_rows_busy: 40,
-      read_batch: 5,
+      read_rows_quiet: 24,
+      read_rows_busy: 24,
+      read_batch: 24,
       read_chars: 320,
       read_ms: 20_000,
-      reads_at_once: 8,
-      reads_waiting: 3_000,
-      read_keep_ms: 12 * 60 * 60 * 1_000,
-      read_wait_ms: 900_000,
+      reads_at_once: 1,
+      reads_waiting: 20,
+      read_keep_ms: 10 * 60 * 1_000,
+      read_wait_ms: 120_000,
       read_retry_ms: 2_000,
       read_reuse_ms: 24 * 60 * 60 * 1_000,
+      reads_an_hour: 30,
+      read_session_ms: 60 * 60 * 1_000,
+      asks_an_hour: 120,
       asks_kept: 5_000,
       checks_kept: 1_000,
       past_floor: 0.45,
       past_scale: 5.0,
       past_close: 0.75,
-      check_asks: 150,
-      check_nearest: 110,
+      check_asks: 10,
+      check_nearest: 40,
       node_merge_similarity: 0.85,
       recall_ms: 1_000,
       bm25_k1: 1.2,

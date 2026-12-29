@@ -107,6 +107,8 @@ async fn a_row_a_check_verified_is_brought_after_newer_asks_and_after_a_restart(
     recall_ms: 60_000,
     recall_nearest: 0,
     asks_kept: 1,
+    // Each of the session's asks is read.
+    read_session_ms: 0,
     ..Rules::default()
   };
   let served = Served::reading(gateway.config("stand-in"), chat.config(), rules.clone()).await;

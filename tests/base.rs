@@ -10,7 +10,7 @@ use crate::support;
 
 use axum::Json;
 use axum::routing::post;
-use bmo_brain::base::{ClassifierConfig, Judgement, Run, pass, raise, read_answer};
+use bmo_brain::base::{ClassifierConfig, Run, pass, raise};
 use bmo_brain::chain::{GLOBAL, ORGANISATION, declaration};
 use bmo_brain::store::Store;
 use bmo_brain::store::base::{BASE_KEY, PassOver};
@@ -35,8 +35,9 @@ fn tip(kind: &str, text: &str, subjects: Vec<SubjectKey>) -> NewMemory {
 /// The words each ask carried, in the order the stand-in heard them.
 type Asked = Arc<Mutex<Vec<String>>>;
 
-/// A classifier standing in for the gateway: no where the words name the made-up company, neither where they say
-/// "unsure", a refusal where they say "down", else yes where they hold "anyone" and no otherwise. It takes the gateway's key alone, so the
+/// A classifier standing in for the gateway: of each numbered memory, no where it names the made-up company,
+/// neither where it says "unsure", no entry where it says "overlooked", else yes where it holds "anyone" and no
+/// otherwise; a refusal where any says "down". It takes the gateway's key alone, so the
 /// brain's own is refused and the file's asked under after it.
 async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, Asked, tokio::task::JoinHandle<()>) {
   let asked = Asked::default();
@@ -56,15 +57,24 @@ async fn classifier(folder: &std::path::Path) -> (ClassifierConfig, Asked, tokio
         let refusal = json!({ "error": { "message": "the model is loading" } });
         return Err((axum::http::StatusCode::SERVICE_UNAVAILABLE, Json(refusal)));
       }
-      let said = if words.contains("Acme Widgets") {
-        "No. It names a company."
-      } else if words.contains("unsure") {
-        "Perhaps."
-      } else if words.contains("anyone") {
-        "Yes, it holds for anyone."
-      } else {
-        "No. It is bound."
-      };
+      let answers: Vec<Value> = words
+        .split("\n\n")
+        .filter(|memory| !memory.contains("overlooked"))
+        .map(|memory| {
+          let number: i64 = memory.split_once('.').unwrap().0.parse().unwrap();
+          let (answer, reason) = if memory.contains("Acme Widgets") {
+            ("no", "It names a company.")
+          } else if memory.contains("unsure") {
+            ("perhaps", "")
+          } else if memory.contains("anyone") {
+            ("yes", "it holds for anyone.")
+          } else {
+            ("no", "It is bound.")
+          };
+          json!({ "number": number, "answer": answer, "reason": reason })
+        })
+        .collect();
+      let said = json!({ "answers": answers }).to_string();
       Ok(Json(json!({ "choices": [{ "message": { "content": said } }] })))
     }),
   );
@@ -471,17 +481,18 @@ async fn a_classifier_that_keeps_refusing_is_asked_three_times_and_leaves_no_ver
   let served = Served::new().await;
   let source = agent_brain(&served.client, "agent-a").await;
   let judge = Judge::new("refusing").await;
-  for number in 0..5 {
+  // Three questions of them, and more.
+  for number in 0..35 {
     let memory = tip("tip", &format!("Lesson {number} while down; anyone may."), vec![]);
     served.client.memory_add(source, &memory).await.unwrap();
   }
 
   let came = raise(&reviewing(&served, &judge.config).await, &all_of(source)).await.unwrap();
 
-  assert_eq!((came.judged, came.unjudged, came.failures.len()), (0, 5, 3));
+  assert_eq!((came.judged, came.unjudged, came.failures.len()), (0, 35, 3));
   assert!(came.unanswered.unwrap().ends_with("the model is loading"));
   let again = raise(&served.store, &all_of(source)).await.unwrap();
-  assert_eq!((again.sifted.refused, again.sifted.unread, again.unjudged), (0, 0, 5));
+  assert_eq!((again.sifted.refused, again.sifted.unread, again.unjudged), (0, 0, 35));
 }
 
 #[tokio::test]
@@ -550,7 +561,7 @@ async fn the_review_says_why_no_candidate_comes() {
   assert_eq!((review.stopped, review.waiting), (Some(BaseStopped::NoAnswer), 1));
   assert!(review.error.unwrap().ends_with("the model is loading"));
 
-  // The failures are counted across brains, one memory each.
+  // Brains' memories are asked together.
   for agent in ["agent-b", "agent-c", "agent-d"] {
     let brain = agent_brain(client, agent).await;
     let memory = tip("tip", &format!("Of {agent} while down."), vec![]);
@@ -560,14 +571,7 @@ async fn the_review_says_why_no_candidate_comes() {
   pass(&store).await;
   let review = client.base_review().await.unwrap();
   assert_eq!((review.stopped, review.waiting), (Some(BaseStopped::NoAnswer), 4));
-  assert_eq!(judge.asked.lock().unwrap().len(), 3);
-}
-
-#[test]
-fn an_answer_is_read_by_its_first_word() {
-  assert_eq!(read_answer("Yes. It holds anywhere."), Judgement::Fits("It holds anywhere.".to_owned()));
-  assert_eq!(read_answer("  no, bound to one host"), Judgement::DoesNotFit);
-  assert!(matches!(read_answer("Perhaps."), Judgement::Unread(_)));
+  assert_eq!(judge.asked.lock().unwrap().len(), 1);
 }
 
 #[test]
@@ -687,4 +691,33 @@ fn a_classifier_written_before_the_reviewer_is_read_and_the_embedding_s_road_sta
     ("http://127.0.0.1:1", Some("embedding.key"))
   );
   std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn memories_asked_together_are_each_kept_as_answered_and_one_passed_by_stays_unjudged() {
+  let served = Served::new().await;
+  let source = agent_brain(&served.client, "agent-a").await;
+  let judge = Judge::new("together").await;
+  let mut ids = Vec::new();
+  for text in [
+    "Quote a glob; anyone may.",
+    "The shed key hangs by the door.",
+    "An overlooked habit; anyone may.",
+    "An unsure habit; anyone may.",
+    "Close a file once written; anyone may.",
+  ] {
+    ids.push(served.client.memory_add(source, &tip("tip", text, vec![])).await.unwrap().id);
+  }
+  let store = reviewing(&served, &judge.config).await;
+
+  let came = raise(&store, &all_of(source)).await.unwrap();
+
+  assert_eq!(judge.asked.lock().unwrap().len(), 1);
+  assert_eq!((came.fits, came.does_not_fit, came.unjudged), (2, 1, 2));
+  let raised: Vec<i64> = came.candidates.iter().map(|(from, _)| *from).collect();
+  assert_eq!(raised, [ids[0], ids[4]]);
+  judge.asked.lock().unwrap().clear();
+  raise(&store, &all_of(source)).await.unwrap();
+  let again = judge.asked.lock().unwrap().concat();
+  assert!(again.contains("overlooked") && !again.contains("shed key"), "{again}");
 }

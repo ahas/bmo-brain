@@ -1,13 +1,12 @@
 //! The reading that follows an answer (docs/design.md, 「Recall」): the best rows of an ask put to the reviewer
-//! in small questions asked at once, the ask kept with what was needed, and what the answer did not carry handed
+//! in questions of many rows, the ask kept with what was needed, and what the answer did not carry handed
 //! at the session's next ask. Asks past those read at once wait in a line the process holds.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use bmo_brain_client::{Moment, Only};
-use futures_util::future::join_all;
+use bmo_brain_client::{Moment, Only, Rules};
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -21,13 +20,26 @@ use crate::classifier::{AskFault, numbers_schema};
 
 /// The answer's ceiling, over what the numbers of one question's rows take.
 const ANSWER_TOKENS: i64 = 100;
+/// The answer's room for each row it may name, over that.
+pub(super) const TOKENS_A_ROW: i64 = 4;
 /// How often one question is asked before its rows go unjudged.
 const TRIES: usize = 2;
+/// The window the asks picked to be read are counted over.
+const HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// The asks being read and waiting to be.
 #[derive(Debug, Default)]
 pub(super) struct Readings {
   line: Mutex<Line>,
+  picks: Mutex<VecDeque<Pick>>,
+}
+
+/// An ask picked to be read.
+#[derive(Debug)]
+struct Pick {
+  at: Instant,
+  /// Its brain and session, of a step's ask alone.
+  step_of: Option<(i64, String)>,
 }
 
 /// The asks read at once, and those that wait for one of them to end, the newest last.
@@ -51,6 +63,35 @@ struct Job {
 impl Readings {
   fn line(&self) -> MutexGuard<'_, Line> {
     self.line.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+  }
+
+  /// Whether a session's ask is read, and counted where it is: `reads_an_hour` of them in an hour, a step only
+  /// while the hour holds under half of those, and one step of a session in `read_session_ms`.
+  pub(super) fn picks(&self, rules: &Rules, moment: Moment, brain_id: i64, session: &str) -> bool {
+    let mut picks = self.picks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let apart = Duration::from_millis(u64::try_from(rules.read_session_ms).unwrap_or(0));
+    let now = Instant::now();
+    while picks.front().is_some_and(|pick| now - pick.at >= HOUR.max(apart)) {
+      picks.pop_front();
+    }
+    let most = usize::try_from(rules.reads_an_hour).unwrap_or(0);
+    let hour = || picks.iter().filter(|pick| now - pick.at < HOUR);
+    if hour().count() >= most {
+      return false;
+    }
+    let step_of = match moment {
+      Moment::Message => None,
+      Moment::Step => {
+        let of = (brain_id, session.to_owned());
+        let lately = picks.iter().any(|pick| now - pick.at < apart && pick.step_of.as_ref() == Some(&of));
+        if lately || hour().count() >= most / 2 {
+          return false;
+        }
+        Some(of)
+      }
+    };
+    picks.push_back(Pick { at: now, step_of });
+    true
   }
 }
 
@@ -231,10 +272,12 @@ impl Store {
       line.running += 1;
     }
     let _place = Place(self);
-    let wait = self.rules.read_ms;
-    self
-      .judged(question, scored, wait)
+    let wait = Duration::from_millis(u64::try_from(self.rules.read_ms).unwrap_or(0));
+    // Waited for as a whole, the wait for the process's slot with it.
+    tokio::time::timeout(wait, self.judged(question, scored, self.rules.read_ms))
       .await
+      .ok()
+      .and_then(|judged| judged)
       .map(|judged| judged.needed)
       .unwrap_or_default()
   }
@@ -486,8 +529,8 @@ impl Store {
     )
   }
 
-  /// The rows judged, `read_batch` to a question and every question at once, each question's rows spread over
-  /// the order, each question waited for `wait` milliseconds; none where no question answered.
+  /// The rows judged, `read_batch` to a question, each question's rows spread over the order, one question after
+  /// another, each answer waited for `wait` milliseconds once it is sent; none where no question answered.
   async fn judged(&self, question: &mut Question, scored: Vec<Scored>, wait: i64) -> Option<Judged> {
     if !self.reviews() || self.seat.resting() {
       return None;
@@ -513,57 +556,48 @@ impl Store {
       .len()
       .div_ceil(usize::try_from(self.rules.read_batch).unwrap_or(1).max(1));
     let most_chars = usize::try_from(self.rules.read_chars).unwrap_or(0);
-    let until = Instant::now() + Duration::from_millis(u64::try_from(wait).unwrap_or(0));
+    let patience = Duration::from_millis(u64::try_from(wait).unwrap_or(0));
     let retry = Duration::from_millis(u64::try_from(self.rules.read_retry_ms).unwrap_or(0));
-    let asked = (0..count).map(|first| {
+    let mut answered = Vec::with_capacity(count);
+    for first in 0..count {
       let rows: Vec<&Candidate> = question.candidates.iter().skip(first).step_by(count).collect();
       let words = prompt(&head, &name, &rows, most_chars);
       let schema = picks_schema(rows.len(), rows.len());
-      let seat = &self.seat;
-      async move {
-        let mut failure = Some("no answer in time".to_owned());
-        let tries = async {
-          for tried in 0..TRIES {
-            if tried > 0 {
-              tokio::time::sleep(retry).await;
-            }
-            let Some((leave, model)) = seat.leave() else {
-              if tried == 0 {
-                failure = None;
-              }
-              break;
-            };
-            match model.ask::<Picked>(None, &words, ANSWER_TOKENS, Some(&schema)).await {
-              Ok(picked) => {
-                seat.answered(leave);
-                return Some(picked);
-              }
-              Err(AskFault::Refused { code, why }) => {
-                seat.refused(leave, &code, &why);
-                if tried == 0 {
-                  failure = None;
-                }
-                break;
-              }
-              Err(AskFault::Failed(why)) => {
-                // The agent answered, if with nothing of use.
-                seat.answered(leave);
-                failure = Some(why);
-              }
-            }
-          }
-          None
+      let ceiling = ANSWER_TOKENS + TOKENS_A_ROW * rows.len() as i64;
+      let mut failure = None;
+      let mut answer = None;
+      for tried in 0..TRIES {
+        if tried > 0 {
+          tokio::time::sleep(retry).await;
+        }
+        let Some((leave, model)) = self.seat.leave(self.rules.asks_an_hour) else {
+          break;
         };
-        if let Ok(Some(picked)) = tokio::time::timeout_at(until, tries).await {
-          return Some((rows, picked));
+        match model.within(patience).ask::<Picked>(None, &words, ceiling, Some(&schema)).await {
+          Ok(picked) => {
+            self.seat.answered(leave);
+            answer = Some(picked);
+            failure = None;
+            break;
+          }
+          Err(AskFault::Refused { code, why }) => {
+            self.seat.refused(leave, &code, &why);
+            break;
+          }
+          Err(AskFault::Spent) => break,
+          Err(AskFault::Failed(why)) => failure = Some(why),
+          Err(AskFault::Unread(why)) => {
+            // The agent answered, if with nothing of use.
+            self.seat.answered(leave);
+            failure = Some(why);
+          }
         }
-        if let Some(failure) = failure {
-          eprintln!("bmo-brain: rows of an ask are not read: {failure}");
-        }
-        None
       }
-    });
-    let answered = join_all(asked).await;
+      if let Some(failure) = failure {
+        eprintln!("bmo-brain: rows of an ask are not read: {failure}");
+      }
+      answered.push(answer.map(|picked| (rows, picked)));
+    }
     let complete = answered.iter().all(Option::is_some);
     let mut judged: Vec<(i64, bool)> = Vec::new();
     for (rows, picked) in answered.into_iter().flatten() {

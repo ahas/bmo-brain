@@ -151,6 +151,13 @@ impl Config {
       return Err(format!("{}: rules.read_batch is at least 1.", path.display()));
     }
 
+    if !(rules.reads_an_hour >= 0 && rules.read_session_ms >= 0 && rules.asks_an_hour >= 1) {
+      return Err(format!(
+        "{}: rules.reads_an_hour and rules.read_session_ms are at least 0, and rules.asks_an_hour at least 1.",
+        path.display()
+      ));
+    }
+
     if !(rules.answer_reserve_ms >= 0
       && rules.answer_before_ms >= 0
       && rules.short_before_ms >= rules.answer_before_ms)

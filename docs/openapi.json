@@ -4860,13 +4860,13 @@
             "type": "integer"
           },
           "check_asks": {
-            "default": 150,
+            "default": 10,
             "description": "The most past asks one tending checks, the newest of those not yet checked.",
             "format": "int64",
             "type": "integer"
           },
           "check_nearest": {
-            "default": 110,
+            "default": 40,
             "description": "The rows nearest a checked ask's words, under each way of embedding them, that are put to the model.",
             "format": "int64",
             "type": "integer"
@@ -4992,8 +4992,8 @@
             "type": "integer"
           },
           "read_batch": {
-            "default": 5,
-            "description": "The most rows of one question of that reading, its questions asked at once.",
+            "default": 24,
+            "description": "The most rows of one question of that reading.",
             "format": "int64",
             "type": "integer"
           },
@@ -5016,19 +5016,19 @@
             "type": "integer"
           },
           "read_rows_busy": {
-            "default": 40,
+            "default": 24,
             "description": "The same where another ask waits.",
             "format": "int64",
             "type": "integer"
           },
           "read_rows_quiet": {
-            "default": 50,
+            "default": 24,
             "description": "Of an ask with a vector: the most rows, first by score, the reading that follows the answer judges where\nno other ask waits in line as it begins.",
             "format": "int64",
             "type": "integer"
           },
           "reads_at_once": {
-            "default": 8,
+            "default": 1,
             "description": "The most asks read at once; an ask past them waits in line.",
             "format": "int64",
             "type": "integer"

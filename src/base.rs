@@ -1,6 +1,6 @@
 //! The candidates of the base raised from a source brain (docs/design.md, 「Raising a memory to the base」;
 //! docs/boundary-api.md, 「Raising candidates」): the source sifted, each memory left judged by the
-//! reviewer's agent, one chat completion each, and a candidate written as a pending row of the
+//! reviewer's agent, several to a chat completion, and a candidate written as a pending row of the
 //! base unless the run is dry. The administrator's command raises one brain; the service passes over every
 //! agent's brain at its start and every half hour, and keeps how that pass came out for the review.
 
@@ -9,20 +9,23 @@ use std::sync::MutexGuard;
 use std::time::Duration;
 
 use bmo_brain_client::{BaseReview, BaseStopped, Memory, Relation};
-use futures_util::future::join_all;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use crate::classifier::{AT_ONCE, Model};
+use crate::classifier::{AskFault, Model, number};
 use crate::store::base::{PassOver, Verdict};
 use crate::store::{Held, Store, now};
 
 /// How often the service passes over the agents' brains.
 pub const EVERY: Duration = Duration::from_secs(30 * 60);
 
-/// The answer's ceiling.
-const JUDGEMENT_TOKENS: i64 = 400;
+/// The answer's ceiling, over its room for each memory asked.
+const JUDGEMENT_TOKENS: i64 = 200;
+const TOKENS_A_MEMORY: i64 = 120;
+/// The memories of one ask.
+const AT_A_TIME: usize = 10;
 /// How long one ask of the reviewer is waited for.
 const PATIENCE: Duration = Duration::from_secs(120);
 /// The asks left unanswered one after another before a run gives the rest up.
@@ -87,8 +90,10 @@ worker or agent of theirs, an owner's instruction or preference, a plan, a purch
 makes sense only with private context. The situations and matters the memory is filed under are shown with it and \
 would be handed over with it: judge their words by the same standard. Answer no where the memory's words, or a \
 situation's or matter's, name or let one recognise a person, a conversation or a company; the name of a public tool \
-or library is not one. When in doubt, answer no. Begin the answer with the one word yes or no, \
-then give one short English sentence why.";
+or library is not one. When in doubt, answer no. Several memories are listed, each under its number: judge \
+each one separately, by its own words alone. Answer with JSON alone, one entry for every number, holding the \
+one word yes or no and one short English sentence why: \
+{\"answers\":[{\"number\":1,\"answer\":\"no\",\"reason\":\"...\"}]}";
 
 /// What the reviewer said of one memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +104,8 @@ pub enum Judgement {
   DoesNotFit,
   /// The answer was neither yes nor no.
   Unread(String),
+  /// The answer passed this memory by.
+  Missing,
   /// The ask came to no answer.
   Failed(String),
 }
@@ -112,29 +119,58 @@ pub fn asked(memory: &Memory) -> String {
   words
 }
 
-/// An answer read: its first word yes or no, and the rest as the reason.
-pub fn read_answer(answer: &str) -> Judgement {
-  let answer = answer.trim();
-  let first: String = answer
-    .split_whitespace()
-    .next()
-    .unwrap_or("")
-    .chars()
-    .filter(|c| c.is_alphabetic())
-    .collect();
-  let rest = answer.split_once(char::is_whitespace).map_or("", |(_, rest)| rest).trim();
-  match first.to_lowercase().as_str() {
-    "yes" => Judgement::Fits(rest.to_owned()),
+#[derive(Deserialize)]
+struct Answers {
+  answers: Vec<Value>,
+}
+
+/// What holds the answer about `count` memories to a yes or a no under each of their numbers.
+fn answers_schema(count: usize) -> Value {
+  let entry = json!({
+    "type": "object",
+    "properties": {
+      "number": { "type": "integer", "enum": (1..=count).collect::<Vec<_>>() },
+      "answer": { "type": "string", "enum": ["yes", "no"] },
+      "reason": { "type": "string" },
+    },
+    "required": ["number", "answer", "reason"],
+    "additionalProperties": false,
+  });
+  json!({
+    "type": "object",
+    "properties": { "answers": { "type": "array", "items": entry, "maxItems": count } },
+    "required": ["answers"],
+    "additionalProperties": false,
+  })
+}
+
+/// What an answer about `count` memories says of the one numbered `at`, from one.
+fn judgement(answers: &[Value], at: usize, count: usize) -> Judgement {
+  let Some(entry) = answers.iter().find(|entry| number(&entry["number"], count + 1) == Some(at)) else {
+    return Judgement::Missing;
+  };
+  let said = entry["answer"].as_str().unwrap_or_default().trim().to_lowercase();
+  match said.as_str() {
+    "yes" => Judgement::Fits(entry["reason"].as_str().unwrap_or_default().trim().to_owned()),
     "no" => Judgement::DoesNotFit,
-    _ => Judgement::Unread(format!("the answer begins with neither yes nor no: {first:?}")),
+    _ => Judgement::Unread(format!("the answer is neither yes nor no: {said:?}")),
   }
 }
 
-// One memory judged by the reviewer's agent.
-async fn judge(model: &Model, memory: &Memory) -> Judgement {
-  match model.say(QUESTION, &asked(memory), JUDGEMENT_TOKENS).await {
-    Ok(answer) => read_answer(&answer),
-    Err(why) => Judgement::Failed(why.to_string()),
+// These memories judged by the reviewer's agent in one ask, in their order.
+async fn judge(model: &Model, memories: &[Memory]) -> Vec<Judgement> {
+  let count = memories.len();
+  let words: Vec<String> = memories
+    .iter()
+    .zip(1..)
+    .map(|(memory, at)| format!("{at}.\n{}", asked(memory)))
+    .collect();
+  let ceiling = JUDGEMENT_TOKENS + TOKENS_A_MEMORY * count as i64;
+  let schema = answers_schema(count);
+  match model.ask::<Answers>(Some(QUESTION), &words.join("\n\n"), ceiling, Some(&schema)).await {
+    Ok(came) => (1..=count).map(|at| judgement(&came.answers, at, count)).collect(),
+    Err(AskFault::Unread(why)) => vec![Judgement::Unread(why); count],
+    Err(why) => vec![Judgement::Failed(why.to_string()); count],
   }
 }
 
@@ -192,7 +228,7 @@ pub async fn raise(store: &Store, run: &Run) -> Result<Came, String> {
   Ok(came)
 }
 
-/// These memories asked about in turn, `AT_ONCE` of them together, each answer kept as it comes,
+/// These memories asked about in turn, `AT_A_TIME` of them to an ask, each answer kept as it comes,
 /// until the most asked or written is reached or the reviewer stops answering.
 async fn ask_each(
   store: &Store,
@@ -210,25 +246,25 @@ async fn ask_each(
   let (mut asked, mut unanswered, mut heard) = (0, 0, false);
   let mut last_failure = None;
   loop {
-    let at_once = AT_ONCE
-      .min(UNANSWERED_MOST - unanswered)
+    let taken = AT_A_TIME
       .min(most.written.saturating_sub(came.written))
       .min(most.asks.saturating_sub(asked))
       .min(memories.len() - asked);
-    if at_once == 0 {
+    if taken == 0 || unanswered == UNANSWERED_MOST {
       break;
     }
-    let batch = &memories[asked..asked + at_once];
-    asked += at_once;
-    let judged = join_all(batch.iter().map(|memory| judge(model, memory))).await;
+    let batch = &memories[asked..asked + taken];
+    asked += taken;
+    let judged = judge(model, batch).await;
+    if let Some(Judgement::Failed(why)) = judged.first() {
+      unanswered += 1;
+      came.unjudged += batch.len();
+      let ids: Vec<String> = batch.iter().map(|memory| memory.id.to_string()).collect();
+      came.failures.push(format!("memories {}: {why}", ids.join(", ")));
+      last_failure = Some(why.clone());
+      continue;
+    }
     for (memory, judgement) in batch.iter().zip(judged) {
-      if let Judgement::Failed(why) = judgement {
-        unanswered += 1;
-        came.unjudged += 1;
-        came.failures.push(format!("memory {}: {why}", memory.id));
-        last_failure = Some(why);
-        continue;
-      }
       unanswered = 0;
       heard = true;
       let mut verdict = None;
@@ -260,6 +296,10 @@ async fn ask_each(
           came.unjudged += 1;
           came.failures.push(format!("memory {}: {why}", memory.id));
           verdict = Some(Verdict::Unread);
+        }
+        Judgement::Missing => {
+          came.unjudged += 1;
+          came.failures.push(format!("memory {}: the answer passed it by", memory.id));
         }
         Judgement::Failed(_) => {}
       }

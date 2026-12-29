@@ -1,18 +1,23 @@
 //! The reviewer's agent, asked over the gateway's chat route as the model `agent:<name>`, as background work.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use bmo_brain_client::HttpClient;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tokio::sync::{Mutex, MutexGuard};
+use tokio::time::Instant;
 
 use crate::base::ClassifierConfig;
 use crate::gateway;
 
-/// How many asks of one run stand at once.
+/// How many asks of one run stand in line at once.
 pub(crate) const AT_ONCE: usize = 4;
+/// The window the asks are counted over.
+const HOUR: Duration = Duration::from_secs(60 * 60);
 /// The header telling the gateway that an ask is not urgent.
 const BACKGROUND_HEADER: &str = "x-bmo-background";
 
@@ -21,21 +26,20 @@ const BACKGROUND_HEADER: &str = "x-bmo-background";
 pub(crate) enum AskFault {
   /// The gateway refused the ask or was not reached, under the code of which.
   Refused { code: String, why: String },
-  /// An answer came and is of no use.
+  /// No answer came in time.
   Failed(String),
+  /// An answer came and is of no use.
+  Unread(String),
+  /// Not sent: the hour's asks are spent.
+  Spent,
 }
 
 impl std::fmt::Display for AskFault {
   fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Self::Refused { why, .. } | Self::Failed(why) => out.write_str(why),
+      Self::Refused { why, .. } | Self::Failed(why) | Self::Unread(why) => out.write_str(why),
+      Self::Spent => out.write_str("the hour's asks are spent"),
     }
-  }
-}
-
-impl From<String> for AskFault {
-  fn from(why: String) -> Self {
-    Self::Failed(why)
   }
 }
 
@@ -59,12 +63,53 @@ pub(crate) fn client(patience: Duration) -> Result<HttpClient, String> {
     .map_err(|why| format!("no HTTP client: {why}"))
 }
 
+/// The one ask of the process at a time, and when each of the last hour's was sent.
+#[derive(Debug, Default)]
+pub(crate) struct Pace {
+  slot: Mutex<()>,
+  sent: std::sync::Mutex<VecDeque<Instant>>,
+}
+
+impl Pace {
+  // The slot, the ask counted, once the hour has room for one of at most `most`; none where it has none and the
+  // ask does not wait for it.
+  async fn turn(&self, most: i64, waits: bool) -> Option<MutexGuard<'_, ()>> {
+    let most = usize::try_from(most).unwrap_or(0).max(1);
+    loop {
+      let slot = self.slot.lock().await;
+      let room_at = {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        while sent.front().is_some_and(|at| now - *at >= HOUR) {
+          sent.pop_front();
+        }
+        if sent.len() < most {
+          sent.push_back(now);
+          return Some(slot);
+        }
+        sent[sent.len() - most] + HOUR
+      };
+      if !waits {
+        return None;
+      }
+      drop(slot);
+      tokio::time::sleep_until(room_at).await;
+    }
+  }
+}
+
 /// The agent asked and the road to it.
 #[derive(Clone, Debug)]
 pub(crate) struct Model {
   http: HttpClient,
   road: ClassifierConfig,
   pub(crate) agent: String,
+  pace: Arc<Pace>,
+  /// The asks an hour takes, and whether one past them waits for room.
+  most: i64,
+  waits: bool,
+  /// How long one ask sent is waited for.
+  patience: Duration,
 }
 
 // The code of a gateway's refusal where it names one in words, `refused` otherwise.
@@ -90,16 +135,48 @@ fn unfenced(content: &str) -> &str {
 }
 
 impl Model {
-  pub(crate) fn new(http: HttpClient, road: ClassifierConfig, agent: &str) -> Self {
+  /// Asking at most `most` times an hour of `pace`, an ask past them waiting for room.
+  pub(crate) fn new(
+    http: HttpClient,
+    road: ClassifierConfig,
+    agent: &str,
+    pace: Arc<Pace>,
+    most: i64,
+    patience: Duration,
+  ) -> Self {
     Self {
       http,
       road,
       agent: agent.to_owned(),
+      pace,
+      most,
+      waits: true,
+      patience,
     }
   }
 
+  /// The same, an ask past the hour's given up.
+  pub(crate) fn unwaiting(mut self) -> Self {
+    self.waits = false;
+    self
+  }
+
+  /// The same, each ask sent waited for at most `patience`.
+  pub(crate) fn within(mut self, patience: Duration) -> Self {
+    self.patience = patience;
+    self
+  }
+
+  // The body posted once the process's slot and the hour's room are had, which the patience does not count.
+  async fn send(&self, ask: Value) -> Result<Value, AskFault> {
+    let _slot = self.pace.turn(self.most, self.waits).await.ok_or(AskFault::Spent)?;
+    tokio::time::timeout(self.patience, self.posted(ask))
+      .await
+      .map_err(|_| AskFault::Failed("no answer in time".to_owned()))?
+  }
+
   // The body posted to the chat route under the agent's name, and the answer's body.
-  async fn send(&self, mut ask: Value) -> Result<Value, AskFault> {
+  async fn posted(&self, mut ask: Value) -> Result<Value, AskFault> {
     let road = &self.road;
     let address = gateway::address(&road.address, "/v1/chat/completions");
     ask["model"] = format!("agent:{}", self.agent).into();
@@ -122,21 +199,7 @@ impl Model {
     answer
       .json()
       .await
-      .map_err(|why| AskFault::Failed(format!("{address}: the answer does not read: {why}")))
-  }
-
-  /// One ask of the words under the system message, answered in words of at most `ceiling` tokens.
-  pub(crate) async fn say(&self, system: &str, words: &str, ceiling: i64) -> Result<String, AskFault> {
-    let body = self
-      .send(json!({
-        "messages": [{ "role": "system", "content": system }, { "role": "user", "content": words }],
-        "max_tokens": ceiling,
-      }))
-      .await?;
-    body["choices"][0]["message"]["content"]
-      .as_str()
-      .map(str::to_owned)
-      .ok_or_else(|| AskFault::Failed("the answer holds no message".to_owned()))
+      .map_err(|why| AskFault::Unread(format!("{address}: the answer does not read: {why}")))
   }
 
   /// One ask of the words, under the system message where one is given, the answer held to `schema` where one is
@@ -174,15 +237,15 @@ impl Model {
       }
     }
     if body["choices"][0]["finish_reason"] == "length" {
-      return Err(AskFault::Failed("the answer was cut at its ceiling".to_owned()));
+      return Err(AskFault::Unread("the answer was cut at its ceiling".to_owned()));
     }
     let content = body["choices"][0]["message"]["content"]
       .as_str()
-      .ok_or_else(|| AskFault::Failed("the answer holds no message".to_owned()))?;
+      .ok_or_else(|| AskFault::Unread("the answer holds no message".to_owned()))?;
     // Read as a value first, where a field a model wrote twice keeps its last instead of failing the answer.
     serde_json::from_str::<Value>(unfenced(content))
       .and_then(serde_json::from_value)
-      .map_err(|why| AskFault::Failed(format!("the answer is not the JSON asked: {why}")))
+      .map_err(|why| AskFault::Unread(format!("the answer is not the JSON asked: {why}")))
   }
 }
 

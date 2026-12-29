@@ -857,7 +857,9 @@ impl Store {
     let mut kept = None;
     if ask.record.unwrap_or(true) {
       self.record(&mut tx, &turn, &block, &cut, found.any).await?;
-      if let (Some(question), Some(session)) = (question, &ask.session_key) {
+      if let (Some(question), Some(session)) = (question, &ask.session_key)
+        && self.readings.picks(&self.rules, question.moment, brain_id, session)
+      {
         let handed = lineages(&block, &offered, &cut);
         let likeness = Likeness {
           subject_ids: situation.named.clone(),
