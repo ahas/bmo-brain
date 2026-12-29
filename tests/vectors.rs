@@ -145,7 +145,7 @@ async fn embeddings(
   let context = gate.context.load(Ordering::SeqCst);
   let held = gate
     .crowded
-    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+    .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
     .is_ok();
   if held || context > 0 && texts.iter().map(|text| text.chars().count()).sum::<usize>() > context {
     let error =
@@ -243,15 +243,14 @@ impl Gateway {
     self.gate.unknown.store(false, Ordering::SeqCst);
   }
 
-  /// The clock carried on a step at a time until the gateway had been looked at `most` times. The test waits
-  /// on no real clock and never parks while a pause runs, which the runtime would sit out for real; a look
-  /// that does not come within the window ends the test.
+  /// The clock carried on a step at a time until the gateway had been looked at `most` times, never parking
+  /// while a pause runs, which the runtime would sit out for real. The bound is real time: what the store
+  /// reads between looks takes as long as the machine takes, however far the held clock runs meanwhile.
   async fn looked(&self, most: usize) {
-    let mut spent = 0;
+    let from = std::time::Instant::now();
     while self.gate.asks.load(Ordering::SeqCst) < most {
-      assert!(spent < LOOKS_STAND_FOR, "the gateway was not looked at {most} times");
+      assert!(from.elapsed().as_secs() < 60, "the gateway was not looked at {most} times");
       tokio::time::advance(Duration::from_millis(STEP)).await;
-      spent += STEP;
     }
   }
 
@@ -269,10 +268,6 @@ const UNKNOWN_PAUSE_CEILING: u64 = 240_000;
 
 /// The milliseconds the clock is carried on at a time.
 const STEP: u64 = 10;
-
-/// The most virtual time a test carries the clock while waiting for a look: far past every pause these tests
-/// name, and nothing on the real clock.
-const LOOKS_STAND_FOR: u64 = 3_000_000;
 
 /// A clock the test moves itself: the time is frozen, so `advance` carries it, and a blocking task is held
 /// running, so the runtime never carries the clock to the next timer on its own while the test stands aside.

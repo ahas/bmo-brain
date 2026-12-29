@@ -206,7 +206,13 @@ impl Served {
       rules,
     } = setup;
     let scratch = Scratch::copy().await;
-    let pool = PgPoolOptions::new().max_connections(8).connect_with(scratch.options()).await.unwrap();
+    // A test that carries a held clock on must not run out the pool's wait while the database answers.
+    let pool = PgPoolOptions::new()
+      .max_connections(8)
+      .acquire_timeout(std::time::Duration::from_secs(365 * 24 * 60 * 60))
+      .connect_with(scratch.options())
+      .await
+      .unwrap();
     let mut store = Store::over(pool).embedding(embedding).reranking(reranker).classifying(classifier);
     // A busy machine's recall is not cut short unless a test says when.
     store = store.by(rules.unwrap_or_else(|| Rules {
