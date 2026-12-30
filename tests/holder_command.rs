@@ -2,7 +2,9 @@
 //! its TOML file into the body `POST /declarations` takes, the brain's reach read off the data root's env file, and
 //! no declaration where no brain is reached, which passes, and a reach file that does not read or misses a value refused; a data root named by no variable is refused.
 
-use bmo_brain::holder::{HolderFile, declare, reach};
+use crate::support::{Served, TOKEN};
+use bmo_brain::holder::{HolderFile, declare, declare_at, reach};
+use bmo_brain_client::PromptLine;
 use serde_json::json;
 
 // A folder of the test's own under the system's temporary folder, made empty.
@@ -170,4 +172,30 @@ fn the_brain_s_own_file_declares_every_piece_it_names() {
 
   assert_eq!(body["prompts"].as_array().unwrap().len(), held.prompts.len());
   assert!(!held.prompts.is_empty());
+}
+
+#[tokio::test]
+async fn with_no_brain_made_yet_the_pieces_stand_and_the_memories_are_said_to_wait() {
+  let served = Served::new().await;
+  let root = folder("no-brain-yet");
+  std::fs::create_dir_all(root.join("env")).unwrap();
+  std::fs::write(
+    root.join("env/brain.env"),
+    format!("BRAIN_ADDRESS={}\nBRAIN_TOKEN={TOKEN}\n", served.base),
+  )
+  .unwrap();
+  std::fs::write(root.join("tags.md"), "[a]: do so.\n").unwrap();
+  let file = root.join("holder.toml");
+  std::fs::write(
+    &file,
+    "held_by = \"service-a\"\n[[memory]]\nkey = \"service-a.when\"\ntype = \"tip\"\ntext = \"Use a.\"\n\
+     [[prompt]]\nkey = \"service-a.tags\"\nline = \"chat\"\npart = \"tags\"\nfile = \"tags.md\"\n",
+  )
+  .unwrap();
+
+  let outcome = declare_at(&root, &file).await;
+
+  assert_eq!(outcome.code, 0, "{}", outcome.line);
+  assert!(outcome.line.contains("1 memories are not declared yet"), "{}", outcome.line);
+  assert_eq!(served.client.prompts(PromptLine::Chat).await.unwrap().items[0].text, "[a]: do so.");
 }

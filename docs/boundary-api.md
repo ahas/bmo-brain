@@ -245,18 +245,6 @@ answered 403 `forbidden`.
 | `GET /holders/{holderKey}/removal` | counts what the withdrawal below would close now, changing nothing | 200, `{"counts": {"brains", "memories"}, "prompts"}` |
 | `DELETE /holders/{holderKey}` | withdraws the holder: every live row of that key in every brain is moved to `invalidated` with `validTo` and `supersededAt` the moment and the reason `holder-withdrawn`, its pieces are taken away, and no other row is touched | 200, `{"closed": {"brains", "memories"}, "prompts"}`; 400 for a key that is no key; the same again where nothing stands |
 
-#### Pieces of prompt text
-
-`prompts` are the holder's pieces of the agents' prompts, at most 100, each `key` (required, unique among the
-holder's pieces), `line` (`chat` or `worker`), `part` (the composer's word for a place in that line's prompt),
-`order` (0 where none), `when` (any of `talk-apart`, `talk-working` and `talk-beside`; every moment where none),
-`roles` (every role where none) and `text`. The brain keeps them by the holder's key, outside every brain, and
-reads nothing in `part` or `roles`. A declaration replaces the holder's pieces whole, one carrying none taking
-them away. They stand where no brain does: a declaration carrying pieces is then answered with `brains` 0, its
-memories left undeclared. A declaration naming `within` carries none. Where the pieces of a line, every holder's
-counted, would come to more than 32,000 bytes, the declaration is refused 400 naming each holder's bytes, and
-what stood stays.
-
 A declared row is equal to a standing one where its `key`, `type`, `text`, subjects, `importance`,
 `labels` all match and, where it names `situations`, `matters` or `always`, the nodes declared before are the ones those words name; `validFrom` and the writer's name are not asked,
 so a declaration repeated where nothing changed stands where it stands. The standing set the declaration
@@ -295,6 +283,18 @@ testbed's `deploy remove` runs; the brain's own deployment declares the brain's 
 
 Every route below stands under `/brains/{brainId}` and answers 404 `not-found` for a brain that does not
 stand.
+
+#### Pieces of prompt text
+
+`prompts` are the holder's pieces of the agents' prompts, at most 100, each `key` (required, unique among the
+holder's pieces), `line` (`chat` or `worker`), `part` (the composer's word for a place in that line's prompt),
+`order` (0 where none), `when` (any of `talk-apart`, `talk-working` and `talk-beside`; every moment where none),
+`roles` (every role where none) and `text`. The brain keeps them by the holder's key, outside every brain, and
+reads nothing in `part` or `roles`. A declaration replaces the holder's pieces whole, one carrying none taking
+them away. They stand where no brain does: a declaration carrying pieces is then answered with `brains` 0, its
+memories left undeclared. A declaration naming `within` carries none. Where the pieces of a line, every holder's
+counted, would come to more than 32,000 bytes, the declaration is refused 400 naming each holder's bytes, and
+what stood stays.
 
 ### Subjects
 
