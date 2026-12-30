@@ -1,6 +1,7 @@
 //! The call that a brain still on a release without keys refuses (docs/boundary-api.md, 「Who may call」): the key
 //! first, and once more under the old token on a 401 or 403, never a third time.
 
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{any, get};
+use bmo_app_testing::HeldPort;
 use bmo_brain::holder::{declare_at, withdraw_at};
 use bmo_brain_client::{BrainClient, BrainsQuery, ClientFailure, Declared, Withdrawn};
 use serde_json::{Value, json};
@@ -213,10 +215,9 @@ async fn a_holder_without_a_key_calls_once_under_the_token() {
   serving.abort();
 }
 
-/// An address nothing listens at, so a call to it is refused; on a loopback address of its own, since the port is free
-/// again and a stand-in of a test beside it may take it on 127.0.0.1.
+/// An address nothing listens at until a test opens its own stand-in there, so a call to it is refused.
 async fn closed_address() -> String {
-  TcpListener::bind("127.0.0.2:0").await.unwrap().local_addr().unwrap().to_string()
+  HeldPort::take_at(Ipv4Addr::new(127, 0, 0, 2)).address().to_string()
 }
 
 #[tokio::test(start_paused = true)]

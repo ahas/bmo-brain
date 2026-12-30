@@ -20,7 +20,7 @@ bmo-app-transport = { path = "../../base/app-sdk/crates/transport" }
 bmo-app-mcp = { path = "../../base/app-sdk/crates/mcp" }
 bmo-app-openapi = { path = "../../base/app-sdk/crates/openapi" }
 bmo-app-settings = { path = "../../base/app-sdk/crates/settings" }
-# The scratch databases the tests run on.
+# The scratch databases the tests run on and the port a test holds.
 bmo-app-testing = { path = "../../base/app-sdk/crates/testing", features = ["postgres"] }
 # The account service's relations and caller checks, as the base's chain client asks them.
 bmo-chain = { path = "../../base/chat/chain" }
