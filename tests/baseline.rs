@@ -13,7 +13,7 @@ const BASELINE: &str = include_str!("../migrations/0001_baseline.sql");
 const HELD_BACK_ORDERS_UNDO: &str = include_str!("../docs/held-back-orders-undo.sql");
 
 // The record every migrated database holds.
-const MIGRATED: [(i64, &str); 22] = [
+const MIGRATED: [(i64, &str); 23] = [
   (1, "baseline"),
   (2, "imported closing labels"),
   (3, "held by"),
@@ -36,6 +36,7 @@ const MIGRATED: [(i64, &str); 22] = [
   (20, "base verdicts"),
   (21, "asks by words"),
   (22, "reviewer"),
+  (23, "holder prompts"),
 ];
 
 // The record an install from before 1.0.0 holds once every migration of its last release ran.
@@ -60,7 +61,7 @@ const BEFORE: &[(i64, &str)] = &[
 // What the migrations after the closing labels add to the laid schema: the holder's key on a memory row, its
 // fixed flag, its schedule, who held it back, the indexes that read one holder's rows, the rows one row replaced and the rows
 // with no words yet, the table keeping each holder's reach, the table of a subject's further keys, the table of
-// the orders judged, the tables the schedules run on and whether a brain is listed (the migrations state them). A database laid from the baseline
+// the orders judged, the table of the pieces of prompt text, the tables the schedules run on and whether a brain is listed (the migrations state them). A database laid from the baseline
 // alone, or installed before it and left as it stands, is compared with those additions standing, because the
 // migrations after them are what every path ends with.
 fn with_additions(laid: &str) -> String {
@@ -149,6 +150,11 @@ fn with_additions(laid: &str) -> String {
     ) + ", " + TENDING_INDEXES;
   added
     .replace("memories.id bigint", &format!("{LEFTOVERS}, memories.id bigint"))
+    .replace("holder_reaches.held_by text NO ", &format!("{PROMPTS}, holder_reaches.held_by text NO "))
+    .replace(
+      "CREATE UNIQUE INDEX holder_reaches_pkey",
+      &format!("{PROMPTS_INDEX}, CREATE UNIQUE INDEX holder_reaches_pkey"),
+    )
     .replace(
       "CREATE UNIQUE INDEX layers_pkey ON public.layers USING btree (id)",
       &format!("CREATE UNIQUE INDEX layers_pkey ON public.layers USING btree (id), {LEFTOVERS_INDEX}"),
@@ -168,6 +174,11 @@ fn with_additions(laid: &str) -> String {
     )
 }
 
+const PROMPTS: &str = "holder_prompts.held_by text NO , holder_prompts.key text NO , holder_prompts.line text NO , \
+  holder_prompts.part text NO , holder_prompts.place bigint NO , holder_prompts.moments jsonb NO , \
+  holder_prompts.roles jsonb NO , holder_prompts.words text NO ";
+const PROMPTS_INDEX: &str =
+  "CREATE UNIQUE INDEX holder_prompts_pkey ON public.holder_prompts USING btree (held_by, key)";
 const LEFTOVERS: &str = "leftovers.brain_id bigint NO , leftovers.session_key text NO , leftovers.lineage_id bigint NO , leftovers.from_char bigint NO , leftovers.memory_id bigint NO , leftovers.piece_keys ARRAY NO '{}'::text[], leftovers.place bigint NO ";
 const LEFTOVERS_INDEX: &str =
   "CREATE UNIQUE INDEX leftovers_pkey ON public.leftovers USING btree (brain_id, session_key, lineage_id)";

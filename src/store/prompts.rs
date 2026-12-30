@@ -14,7 +14,7 @@ use super::{key as key_rule, text as text_rule};
 const LINE_BYTES_MOST: i64 = 32_000;
 
 // One declaration or withdrawal at a time, so two cannot each pass the line's bound and break it together.
-const PROMPT_ORDER: i64 = 0x0070_726f_6d70_74;
+const PROMPT_ORDER: i64 = 0x0000_7072_6f6d_7074;
 
 /// The shape every declared piece answers: keyed once each, its words within what a row takes.
 pub(super) fn declared_rule(prompts: &[DeclaredPrompt]) -> Held<()> {
@@ -42,10 +42,14 @@ pub(super) async fn hold_prompts(tx: &mut PgConnection) -> Held<()> {
   Ok(())
 }
 
+// A holder's piece as it is compared with a declared one: all of it but its key.
+type Stood = (String, String, i64, Vec<PromptWhen>, Vec<String>, String);
+
 #[derive(sqlx::FromRow)]
 struct PromptRow {
   held_by: String,
   key: String,
+  line: String,
   part: String,
   place: i64,
   moments: Json<Vec<PromptWhen>>,
@@ -60,21 +64,20 @@ pub(super) async fn stand_prompts(
   holder: &str,
   prompts: &[DeclaredPrompt],
 ) -> Held<bool> {
-  let standing: Vec<(String, String, String, i64, Json<Vec<PromptWhen>>, Json<Vec<String>>, String)> =
-    sqlx::query_as(
-      "SELECT key, line, part, place, moments, roles, words FROM holder_prompts WHERE held_by = $1",
-    )
-    .bind(holder)
-    .fetch_all(&mut *tx)
-    .await?;
-  let standing: BTreeMap<_, _> = standing
+  let rows: Vec<PromptRow> = sqlx::query_as(
+    "SELECT held_by, key, line, part, place, moments, roles, words FROM holder_prompts WHERE held_by = $1",
+  )
+  .bind(holder)
+  .fetch_all(&mut *tx)
+  .await?;
+  let standing: BTreeMap<String, Stood> = rows
     .into_iter()
-    .map(|(key, line, part, place, when, roles, words)| (key, (line, part, place, when.0, roles.0, words)))
+    .map(|row| (row.key, (row.line, row.part, row.place, row.moments.0, row.roles.0, row.words)))
     .collect();
-  let asked: BTreeMap<_, _> = prompts
+  let asked: BTreeMap<String, Stood> = prompts
     .iter()
     .map(|prompt| {
-      let row = (
+      let stood = (
         prompt.line.name().to_owned(),
         prompt.part.clone(),
         prompt.order,
@@ -82,7 +85,7 @@ pub(super) async fn stand_prompts(
         prompt.roles.clone(),
         prompt.text.clone(),
       );
-      (prompt.key.clone(), row)
+      (prompt.key.clone(), stood)
     })
     .collect();
   if standing == asked {
@@ -148,7 +151,7 @@ impl Store {
   /// locale.
   pub async fn prompts(&self, line: PromptLine) -> Held<Prompts> {
     let rows: Vec<PromptRow> = sqlx::query_as(
-      "SELECT held_by, key, part, place, moments, roles, words FROM holder_prompts WHERE line = $1 \
+      "SELECT held_by, key, line, part, place, moments, roles, words FROM holder_prompts WHERE line = $1 \
        ORDER BY part COLLATE \"C\", place, held_by COLLATE \"C\", key COLLATE \"C\"",
     )
     .bind(line.name())
