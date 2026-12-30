@@ -136,14 +136,93 @@ pub struct DeclaredMemory {
   pub always: Option<bool>,
 }
 
-/// A holder's whole standing set, declared in one call.
+/// The launch line a piece of prompt text goes into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PromptLine {
+  Chat,
+  Worker,
+}
+
+impl PromptLine {
+  pub fn name(self) -> &'static str {
+    match self {
+      Self::Chat => "chat",
+      Self::Worker => "worker",
+    }
+  }
+}
+
+/// A moment a piece is held to: the part a session takes in a live talk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PromptWhen {
+  TalkApart,
+  TalkWorking,
+  TalkBeside,
+}
+
+/// One piece of prompt text a holder declares (`docs/design.md`, 「What a holder leaves」).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredPrompt {
+  /// The holder's own identifier for the piece, unique among its pieces.
+  pub key: String,
+  pub line: PromptLine,
+  /// The place in the line's prompt the piece stands at, in the composer's words.
+  pub part: String,
+  /// Where it stands among the pieces of one place, lowest first.
+  #[serde(default)]
+  pub order: i64,
+  /// The moments it is held to; every moment where none is named.
+  #[serde(default)]
+  pub when: Vec<PromptWhen>,
+  /// The roles it is held to; every role where none is named.
+  #[serde(default)]
+  pub roles: Vec<String>,
+  pub text: String,
+}
+
+/// A piece that stands, with the holder that declared it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldPrompt {
+  pub held_by: String,
+  pub key: String,
+  pub line: PromptLine,
+  pub part: String,
+  pub order: i64,
+  pub when: Vec<PromptWhen>,
+  pub roles: Vec<String>,
+  pub text: String,
+}
+
+/// The pieces of one line, by part, order, holder and key.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompts {
+  pub items: Vec<HeldPrompt>,
+}
+
+/// What the pieces are asked by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptsQuery {
+  pub line: PromptLine,
+}
+
+/// A holder's whole standing set, declared in one call: its memories, its pieces of prompt text, or both.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Declaration {
   /// The holder's key, its own word for itself.
   pub held_by: String,
-  /// The rows that stand, 1 to 100.
+  /// The rows that stand, at most 100.
+  #[serde(default)]
   pub memories: Vec<DeclaredMemory>,
+  /// The pieces of prompt text that stand, at most 100; a declaration naming `within` carries none.
+  #[serde(default)]
+  pub prompts: Vec<DeclaredPrompt>,
   /// The brains the set stands in; every agent's brain where none is named.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub within: Option<HolderReach>,
@@ -177,6 +256,9 @@ pub struct Declared {
   pub written: i64,
   /// Rows closed, each `holder-replaced` or `holder-withdrawn`.
   pub closed: i64,
+  /// Its pieces of prompt text that stand.
+  #[serde(default)]
+  pub prompts: i64,
 }
 
 /// A holder that stands: its key and how many of its rows stand where.
@@ -206,6 +288,9 @@ pub struct HoldersQuery {
 #[serde(rename_all = "camelCase")]
 pub struct WithdrawalCounts {
   pub counts: BrainsHeld,
+  /// Its pieces of prompt text.
+  #[serde(default)]
+  pub prompts: i64,
 }
 
 /// What a withdrawal closed.
@@ -213,4 +298,7 @@ pub struct WithdrawalCounts {
 #[serde(rename_all = "camelCase")]
 pub struct Withdrawn {
   pub closed: BrainsHeld,
+  /// The pieces of prompt text taken away.
+  #[serde(default)]
+  pub prompts: i64,
 }

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bmo_brain_client::{BrainClient, ClientFailure};
+use bmo_brain_client::{BrainClient, ClientFailure, DeclaredPrompt, PromptLine, PromptWhen};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
@@ -24,6 +24,25 @@ pub struct HolderFile {
   pub held_by: String,
   #[serde(rename = "memory", default)]
   pub memories: Vec<HeldMemory>,
+  #[serde(rename = "prompt", default)]
+  pub prompts: Vec<FilePrompt>,
+}
+
+/// One piece of prompt text of a holder's set, its words in a file of their own.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilePrompt {
+  pub key: String,
+  pub line: PromptLine,
+  pub part: String,
+  #[serde(default)]
+  pub order: i64,
+  #[serde(default)]
+  pub when: Vec<PromptWhen>,
+  #[serde(default)]
+  pub roles: Vec<String>,
+  /// Where the words stand, from the folder of the holder's file.
+  pub file: PathBuf,
 }
 
 /// One row of a holder's set.
@@ -41,8 +60,9 @@ pub struct HeldMemory {
 }
 
 impl HolderFile {
-  /// The body `POST /declarations` takes.
-  pub fn declaration(&self) -> Value {
+  /// The body `POST /declarations` takes, each piece's words read from its file under `folder`, the folder of
+  /// the holder's file.
+  pub fn declaration(&self, folder: &Path) -> Result<Value, String> {
     let memories: Vec<Value> = self
       .memories
       .iter()
@@ -71,7 +91,48 @@ impl HolderFile {
       })
       .collect();
 
-    json!({ "heldBy": self.held_by, "memories": memories })
+    let mut body = json!({ "heldBy": self.held_by, "memories": memories });
+    if !self.prompts.is_empty() {
+      let prompts: Vec<DeclaredPrompt> =
+        self.prompts.iter().map(|prompt| prompt.declared(folder)).collect::<Result<_, _>>()?;
+      body["prompts"] = json!(prompts);
+    }
+
+    Ok(body)
+  }
+}
+
+impl FilePrompt {
+  // The words are the file's without its last newline; a file outside the folder, by whatever road, is refused.
+  fn declared(&self, folder: &Path) -> Result<DeclaredPrompt, String> {
+    let named = self.file.display();
+    let unread =
+      |why: std::io::Error| format!("the file of {:?}, {named}, could not be read: {why}", self.key);
+    let folder = folder.canonicalize().map_err(unread)?;
+    let path = folder.join(&self.file).canonicalize().map_err(unread)?;
+    if !path.starts_with(&folder) {
+      return Err(format!(
+        "the file of {:?}, {named}, is outside the folder of the holder's file",
+        self.key
+      ));
+    }
+    let mut text = std::fs::read_to_string(path).map_err(unread)?;
+    if text.ends_with('\n') {
+      text.pop();
+    }
+    if text.trim().is_empty() {
+      return Err(format!("the file of {:?}, {named}, is empty", self.key));
+    }
+
+    Ok(DeclaredPrompt {
+      key: self.key.clone(),
+      line: self.line,
+      part: self.part.clone(),
+      order: self.order,
+      when: self.when.clone(),
+      roles: self.roles.clone(),
+      text,
+    })
   }
 }
 
@@ -203,7 +264,14 @@ pub async fn declare_at(root: &Path, file: &Path) -> Outcome {
     Ok(held) => held,
     Err(why) => return said(format!("holder declare: {} is no holder's set: {why}", file.display()), 1),
   };
-  let body: bmo_brain_client::Declaration = match serde_json::from_value(held.declaration()) {
+  let folder = match file.parent() {
+    Some(folder) if !folder.as_os_str().is_empty() => folder,
+    _ => Path::new("."),
+  };
+  let body: bmo_brain_client::Declaration = match held
+    .declaration(folder)
+    .and_then(|body| serde_json::from_value(body).map_err(|why| why.to_string()))
+  {
     Ok(body) => body,
     Err(why) => return said(format!("holder declare: {} is no holder's set: {why}", file.display()), 1),
   };
@@ -226,10 +294,7 @@ pub async fn declare_at(root: &Path, file: &Path) -> Outcome {
     };
 
   match answer {
-    Ok(_) => said(
-      format!("holder declare: {} stands with {} memories", held.held_by, held.memories.len()),
-      0,
-    ),
+    Ok(declared) => said(stands(&held, &declared), 0),
     // No brain the declaration reaches stands yet, as on a machine just installed: nothing holds the set, and the
     // service declares it again at its next deployment, so the deployment goes on.
     Err(why @ bmo_brain_client::ClientFailure::Answered { status: 409, .. }) => {
@@ -237,6 +302,19 @@ pub async fn declare_at(root: &Path, file: &Path) -> Outcome {
     }
     Err(why) => said(format!("holder declare: {why}"), 1),
   }
+}
+
+// What a declaration came to: with no brain to hold them, the memories wait for the next declaration.
+fn stands(held: &HolderFile, declared: &bmo_brain_client::Declared) -> String {
+  let (holder, memories, pieces) = (&held.held_by, held.memories.len(), held.prompts.len());
+  if declared.brains == 0 && memories > 0 {
+    return format!(
+      "holder declare: {holder} stands with {pieces} prompt pieces; its {memories} memories are not declared \
+       yet, as no brain holds them"
+    );
+  }
+  let beside = if pieces > 0 { format!(" and {pieces} prompt pieces") } else { String::new() };
+  format!("holder declare: {holder} stands with {memories} memories{beside}")
 }
 
 /// The holder withdrawn from every brain.

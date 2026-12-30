@@ -211,6 +211,7 @@ async fn what_is_bound_to_its_writer_or_already_answered_is_no_candidate() {
   assert_eq!(came.written, 1);
 
   let held = Declaration {
+    prompts: vec![],
     held_by: "holder-a".to_owned(),
     memories: vec![DeclaredMemory {
       key: "line".to_owned(),

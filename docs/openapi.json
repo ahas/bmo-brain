@@ -927,16 +927,25 @@
         "type": "object"
       },
       "Declaration": {
-        "description": "A holder's whole standing set, declared in one call.",
+        "description": "A holder's whole standing set, declared in one call: its memories, its pieces of prompt text, or both.",
         "properties": {
           "heldBy": {
             "description": "The holder's key, its own word for itself.",
             "type": "string"
           },
           "memories": {
-            "description": "The rows that stand, 1 to 100.",
+            "default": [],
+            "description": "The rows that stand, at most 100.",
             "items": {
               "$ref": "#/components/schemas/DeclaredMemory"
+            },
+            "type": "array"
+          },
+          "prompts": {
+            "default": [],
+            "description": "The pieces of prompt text that stand, at most 100; a declaration naming `within` carries none.",
+            "items": {
+              "$ref": "#/components/schemas/DeclaredPrompt"
             },
             "type": "array"
           },
@@ -954,7 +963,8 @@
         },
         "required": [
           "heldBy",
-          "memories"
+          "memories",
+          "prompts"
         ],
         "type": "object"
       },
@@ -979,6 +989,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "prompts": {
+            "default": 0,
+            "description": "Its pieces of prompt text that stand.",
+            "format": "int64",
+            "type": "integer"
+          },
           "written": {
             "description": "Rows written.",
             "format": "int64",
@@ -990,7 +1006,8 @@
           "brains",
           "memories",
           "written",
-          "closed"
+          "closed",
+          "prompts"
         ],
         "type": "object"
       },
@@ -1080,6 +1097,58 @@
           "text",
           "subjects",
           "labels"
+        ],
+        "type": "object"
+      },
+      "DeclaredPrompt": {
+        "additionalProperties": false,
+        "description": "One piece of prompt text a holder declares (`docs/design.md`, 「What a holder leaves」).",
+        "properties": {
+          "key": {
+            "description": "The holder's own identifier for the piece, unique among its pieces.",
+            "type": "string"
+          },
+          "line": {
+            "$ref": "#/components/schemas/PromptLine"
+          },
+          "order": {
+            "default": 0,
+            "description": "Where it stands among the pieces of one place, lowest first.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "part": {
+            "description": "The place in the line's prompt the piece stands at, in the composer's words.",
+            "type": "string"
+          },
+          "roles": {
+            "default": [],
+            "description": "The roles it is held to; every role where none is named.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "when": {
+            "default": [],
+            "description": "The moments it is held to; every moment where none is named.",
+            "items": {
+              "$ref": "#/components/schemas/PromptWhen"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "line",
+          "part",
+          "order",
+          "when",
+          "roles",
+          "text"
         ],
         "type": "object"
       },
@@ -1447,6 +1516,53 @@
           "embedding",
           "reranker",
           "recall"
+        ],
+        "type": "object"
+      },
+      "HeldPrompt": {
+        "description": "A piece that stands, with the holder that declared it.",
+        "properties": {
+          "heldBy": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "line": {
+            "$ref": "#/components/schemas/PromptLine"
+          },
+          "order": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "part": {
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/components/schemas/PromptWhen"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "heldBy",
+          "key",
+          "line",
+          "part",
+          "order",
+          "when",
+          "roles",
+          "text"
         ],
         "type": "object"
       },
@@ -3831,6 +3947,38 @@
         "required": [
           "found",
           "rank"
+        ],
+        "type": "object"
+      },
+      "PromptLine": {
+        "description": "The launch line a piece of prompt text goes into.",
+        "enum": [
+          "chat",
+          "worker"
+        ],
+        "type": "string"
+      },
+      "PromptWhen": {
+        "description": "A moment a piece is held to: the part a session takes in a live talk.",
+        "enum": [
+          "talk-apart",
+          "talk-working",
+          "talk-beside"
+        ],
+        "type": "string"
+      },
+      "Prompts": {
+        "description": "The pieces of one line, by part, order, holder and key.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HeldPrompt"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -7069,10 +7217,17 @@
         "properties": {
           "counts": {
             "$ref": "#/components/schemas/BrainsHeld"
+          },
+          "prompts": {
+            "default": 0,
+            "description": "Its pieces of prompt text.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
-          "counts"
+          "counts",
+          "prompts"
         ],
         "type": "object"
       },
@@ -7081,10 +7236,17 @@
         "properties": {
           "closed": {
             "$ref": "#/components/schemas/BrainsHeld"
+          },
+          "prompts": {
+            "default": 0,
+            "description": "The pieces of prompt text taken away.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
-          "closed"
+          "closed",
+          "prompts"
         ],
         "type": "object"
       },
@@ -12353,7 +12515,7 @@
             "$ref": "#/components/responses/Conflict"
           }
         },
-        "summary": "Stand a holder's whole set in every agent's brain: what is declared is written, what no longer stands for the key is closed, and what already stands as declared is left.",
+        "summary": "Stand a holder's whole set: its memories in every agent's brain and its pieces of prompt text: what is declared is written, what no longer stands for the key is closed, and what already stands as declared is left.",
         "tags": [
           "brains"
         ],
@@ -12922,6 +13084,52 @@
         "summary": "Join the keys one person is known by, in every brain: the subjects under any of them become one, found by each; zeros where nothing was left to join.",
         "tags": [
           "brains"
+        ],
+        "x-codes": [
+          "bad-request",
+          "unauthorized",
+          "forbidden"
+        ],
+        "x-console": "closed"
+      }
+    },
+    "/prompts": {
+      "get": {
+        "operationId": "listPrompts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "line",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PromptLine"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prompts"
+                }
+              }
+            },
+            "description": "Answered."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "summary": "The pieces of prompt text holders declared for one launch line, by part, order, holder and key.",
+        "tags": [
+          "writing"
         ],
         "x-codes": [
           "bad-request",

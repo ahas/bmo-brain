@@ -135,8 +135,8 @@ async fn declare(
   Body(body): Body<Declaration>,
 ) -> Answer<Response> {
   holds_own(&caller, &body.held_by)?;
-  let declared = brain.store.declare(&body).await?;
-  let changed = declared.written > 0 || declared.closed > 0;
+  let (declared, prompts_changed) = brain.store.declare(&body).await?;
+  let changed = prompts_changed || declared.written > 0 || declared.closed > 0;
   let status = if changed { StatusCode::CREATED } else { StatusCode::OK };
   Ok((status, Json(declared)).into_response())
 }
@@ -152,9 +152,7 @@ async fn holder_removal(
   State(brain): State<Brain>,
   Key(holder): Key<String>,
 ) -> Answer<Json<WithdrawalCounts>> {
-  Ok(Json(WithdrawalCounts {
-    counts: brain.store.holder_held(&holder).await?,
-  }))
+  Ok(Json(brain.store.holder_held(&holder).await?))
 }
 
 async fn holder_withdraw(
@@ -163,9 +161,7 @@ async fn holder_withdraw(
   Key(holder): Key<String>,
 ) -> Answer<Json<Withdrawn>> {
   holds_own(&caller, &holder)?;
-  Ok(Json(Withdrawn {
-    closed: brain.store.holder_withdraw(&holder).await?,
-  }))
+  Ok(Json(brain.store.holder_withdraw(&holder).await?))
 }
 
 async fn subjects(

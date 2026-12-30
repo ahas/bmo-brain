@@ -24,7 +24,7 @@ version, a fact that stopped holding is invalidated, nothing is deleted.
   lists (`brain_recall`, `brain_memory_write` and the rest). Every tool of a brain's route takes `brainId`
   (and `memoryId`) beside the route's own fields.
 
-The discipline of a turn, which a chat agent's system prompt carries, is `every-turn.md` beside this skill.
+The discipline of a turn is carried in a chat agent's system prompt.
 
 ## Pages and times
 

@@ -277,6 +277,7 @@ async fn a_declared_row_about_a_joined_key_stands_as_declared() {
   remember(&served, id, "Of the first.", &["100"]).await;
   remember(&served, id, "Of the second.", &["200"]).await;
   let declaration = Declaration {
+    prompts: vec![],
     held_by: "unit-a".to_owned(),
     memories: vec![DeclaredMemory {
       key: "unit-a.line".to_owned(),

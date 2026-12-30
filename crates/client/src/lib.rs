@@ -23,9 +23,10 @@ pub use brains::{
 };
 pub use client::{Answer, BrainClient, ClientFailure};
 pub use holders::{
-  BrainsHeld, Declaration, Declared, DeclaredMemory, Holder, HolderReach, HoldersQuery, JoinedRows,
-  MessageMove, OrgUnitQuery, PersonJoin, PersonJoined, RemovalCounts, Removed, RoomMove, RoomMoved,
-  RoomRows, WithdrawalCounts, Withdrawn,
+  BrainsHeld, Declaration, Declared, DeclaredMemory, DeclaredPrompt, HeldPrompt, Holder, HolderReach,
+  HoldersQuery, JoinedRows, MessageMove, OrgUnitQuery, PersonJoin, PersonJoined, PromptLine, PromptWhen,
+  Prompts, PromptsQuery, RemovalCounts, Removed, RoomMove, RoomMoved, RoomRows, WithdrawalCounts,
+  Withdrawn,
 };
 pub use memories::{
   Confirmations, Hits, MemoriesQuery, Memory, MemoryFix, MemoryMerge, MemoryMove, MemoryStatus,

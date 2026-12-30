@@ -6,9 +6,9 @@
 use crate::support;
 
 use bmo_brain_client::{
-  BrainClient, BrainKind, ConflictsQuery, ConflictsSettled, Declaration, DeclaredMemory, Holder,
-  HolderReach, HoldersQuery, MemoriesQuery, MemoryVersion, NewBrain, NewMemory, OrderVerdict, RecallAsk,
-  Restoration, SubjectKey,
+  BrainClient, BrainKind, ConflictsQuery, ConflictsSettled, Declaration, DeclaredMemory, DeclaredPrompt,
+  Holder, HolderReach, HoldersQuery, MemoriesQuery, MemoryVersion, NewBrain, NewMemory, OrderVerdict,
+  PromptLine, PromptWhen, RecallAsk, Restoration, SubjectKey,
 };
 use bmo_brain_client::{MemoryMerge, MemoryMove, MemoryStatus};
 use support::{CONSOLE_TOKEN, Served, TOKEN, console, labels, refused, subject};
@@ -40,6 +40,7 @@ async fn declare(
 ) -> bmo_brain_client::Declared {
   client
     .declare(&Declaration {
+      prompts: vec![],
       within: None,
       held_by: holder.to_owned(),
       memories,
@@ -206,6 +207,7 @@ async fn a_declaration_stands_its_set_in_every_agents_brain_and_repeating_it_is_
   // The same declaration over a set that stands as declared writes nothing and closes nothing.
   let again = client
     .declare(&Declaration {
+      prompts: vec![],
       within: None,
       held_by: "holder-a".to_owned(),
       memories: set,
@@ -689,6 +691,7 @@ async fn the_consoles_token_reaches_no_declaration_route() {
     refused(
       console
         .declare(&Declaration {
+          prompts: vec![],
           within: None,
           held_by: "holder-a".to_owned(),
           memories: vec![declared("first", "words.")],
@@ -712,6 +715,7 @@ async fn a_declaration_names_its_key_and_its_rows_to_the_shape() {
     refused(
       client
         .declare(&Declaration {
+          prompts: vec![],
           within: None,
           held_by: "no key here".to_owned(),
           memories: vec![declared("first", "words.")],
@@ -724,6 +728,7 @@ async fn a_declaration_names_its_key_and_its_rows_to_the_shape() {
     refused(
       client
         .declare(&Declaration {
+          prompts: vec![],
           within: None,
           held_by: "holder-a".to_owned(),
           memories: vec![],
@@ -736,6 +741,7 @@ async fn a_declaration_names_its_key_and_its_rows_to_the_shape() {
     refused(
       client
         .declare(&Declaration {
+          prompts: vec![],
           within: None,
           held_by: "holder-a".to_owned(),
           memories: vec![declared("same", "one."), declared("same", "two.")],
@@ -751,6 +757,7 @@ async fn a_declaration_names_its_key_and_its_rows_to_the_shape() {
       blank
         .client
         .declare(&Declaration {
+          prompts: vec![],
           within: None,
           held_by: "holder-a".to_owned(),
           memories: vec![declared("first", "words.")],
@@ -769,6 +776,7 @@ async fn declare_within(
 ) -> Result<bmo_brain_client::Declared, String> {
   client
     .declare(&Declaration {
+      prompts: vec![],
       within: Some(within),
       held_by: holder.to_owned(),
       memories,
@@ -906,6 +914,7 @@ async fn a_declaration_ties_its_rows_to_the_nodes_it_names_and_declared_again_ke
   let declare = async |memory: DeclaredMemory| {
     client
       .declare(&Declaration {
+        prompts: vec![],
         within: None,
         held_by: "holder-a".to_owned(),
         memories: vec![memory],
@@ -978,4 +987,142 @@ async fn a_declaration_carrying_a_recall_condition_is_refused_and_the_standing_r
 
   assert_eq!(answer.status().as_u16(), 400);
   assert_eq!(client.memories(brain, &MemoriesQuery::default()).await.unwrap().items, stood);
+}
+
+fn piece(key: &str, part: &str, order: i64, text: &str) -> DeclaredPrompt {
+  DeclaredPrompt {
+    key: key.to_owned(),
+    line: PromptLine::Chat,
+    part: part.to_owned(),
+    order,
+    when: vec![PromptWhen::TalkBeside],
+    roles: vec!["coder".to_owned()],
+    text: text.to_owned(),
+  }
+}
+
+fn of_prompts(holder: &str, prompts: Vec<DeclaredPrompt>) -> Declaration {
+  Declaration {
+    held_by: holder.to_owned(),
+    prompts,
+    ..Default::default()
+  }
+}
+
+async fn standing_texts(client: &BrainClient) -> Vec<String> {
+  client
+    .prompts(PromptLine::Chat)
+    .await
+    .unwrap()
+    .items
+    .into_iter()
+    .map(|piece| piece.text)
+    .collect()
+}
+
+#[tokio::test]
+async fn pieces_stand_with_no_brain_are_replaced_whole_and_go_with_the_withdrawal() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let body = of_prompts("app-a", vec![piece("one", "tags", 1, "one."), piece("two", "tags", 2, "two.")]);
+
+  let stood = client.declare(&body).await.unwrap();
+  assert_eq!((stood.brains, stood.prompts), (0, 2));
+  assert_eq!(standing_texts(client).await, ["one.", "two."]);
+  let standing = client.prompts(PromptLine::Chat).await.unwrap().items.remove(0);
+  assert_eq!(
+    (standing.held_by.as_str(), standing.when, standing.roles),
+    ("app-a", vec![PromptWhen::TalkBeside], vec!["coder".to_owned()])
+  );
+  assert!(client.prompts(PromptLine::Worker).await.unwrap().items.is_empty());
+  assert_eq!(
+    client.holders(&HoldersQuery::default()).await.unwrap().items,
+    [Holder {
+      held_by: "app-a".to_owned(),
+      brains: 0,
+      memories: 0
+    }]
+  );
+
+  client
+    .declare(&of_prompts("app-a", vec![piece("two", "tags", 2, "two, reworded.")]))
+    .await
+    .unwrap();
+  assert_eq!(standing_texts(client).await, ["two, reworded."]);
+  assert_eq!(client.holder_removal("app-a").await.unwrap().prompts, 1);
+  assert_eq!(client.holder_withdraw("app-a").await.unwrap().prompts, 1);
+  assert!(standing_texts(client).await.is_empty());
+}
+
+#[tokio::test]
+async fn memories_declared_alone_take_the_pieces_away_even_where_no_brain_holds_them() {
+  let served = Served::new().await;
+  let client = &served.client;
+  client
+    .declare(&of_prompts("app-a", vec![piece("one", "tags", 1, "one.")]))
+    .await
+    .unwrap();
+
+  let stood = declare(client, "app-a", vec![declared("app-a.when", "use app a.")]).await;
+
+  assert_eq!((stood.brains, stood.prompts), (0, 0));
+  assert!(standing_texts(client).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_pieces_answer_by_part_order_holder_and_key_however_they_were_declared() {
+  let served = Served::new().await;
+  let client = &served.client;
+  let second = vec![piece("b", "tags", 20, "b-20."), piece("a", "memory", 90, "b-memory.")];
+  client.declare(&of_prompts("app-b", second)).await.unwrap();
+  let first = vec![
+    piece("z", "tags", 20, "a-20-z."),
+    piece("y", "tags", 20, "a-20-y."),
+    piece("x", "tags", 10, "a-10."),
+  ];
+  client.declare(&of_prompts("app-a", first)).await.unwrap();
+
+  assert_eq!(standing_texts(client).await, ["b-memory.", "a-10.", "a-20-y.", "a-20-z.", "b-20."]);
+}
+
+#[tokio::test]
+async fn a_change_of_pieces_answers_201_and_its_repeat_200() {
+  let served = Served::new().await;
+  let body = of_prompts("app-a", vec![piece("one", "tags", 1, "one.")]);
+  let send = async || {
+    reqwest::Client::new()
+      .post(format!("{}/declarations", served.base))
+      .bearer_auth(TOKEN)
+      .json(&body)
+      .send()
+      .await
+      .unwrap()
+      .status()
+      .as_u16()
+  };
+
+  assert_eq!(send().await, 201);
+  assert_eq!(send().await, 200);
+}
+
+#[tokio::test]
+async fn pieces_with_a_reach_or_past_a_lines_bound_are_refused_and_what_stood_stays() {
+  let served = Served::new().await;
+  let client = &served.client;
+  client
+    .declare(&of_prompts("app-a", vec![piece("one", "tags", 1, &"a".repeat(20_000))]))
+    .await
+    .unwrap();
+
+  let within = Declaration {
+    within: Some(account_reach("account-a")),
+    ..of_prompts("app-b", vec![piece("one", "tags", 1, "one.")])
+  };
+  assert_eq!(refused(client.declare(&within).await), (400, "bad-request".to_owned()));
+
+  let past = of_prompts("app-b", vec![piece("one", "tags", 1, &"b".repeat(12_001))]);
+  let why = client.declare(&past).await.unwrap_err().to_string();
+  assert!(why.contains("app-a 20000") && why.contains("app-b 12001"), "{why}");
+
+  assert_eq!(standing_texts(client).await, ["a".repeat(20_000)]);
 }

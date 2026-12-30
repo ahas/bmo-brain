@@ -27,7 +27,9 @@ use bmo_brain_client::{
   Cursor, HolidayYear, ScheduleChange, SchedulePreview, ScheduleReading, ScheduleStatus, ScheduledMemory,
   TabledHolidays,
 };
-use bmo_brain_client::{Declaration, Declared, Holder, HoldersQuery, WithdrawalCounts, Withdrawn};
+use bmo_brain_client::{
+  Declaration, Declared, Holder, HoldersQuery, Prompts, PromptsQuery, WithdrawalCounts, Withdrawn,
+};
 use bmo_brain_client::{MemoryFix, PersonJoin, PersonJoined, RoomMove, RoomMoved};
 use bmo_brain_client::{Reviewer, ReviewerChoice};
 use schemars::generate::{Contract, SchemaGenerator};
@@ -194,6 +196,17 @@ fn brain_routes(g: &mut SchemaGenerator) -> Vec<Route> {
     },
     Route {
       method: "get",
+      path: "/prompts",
+      id: "listPrompts",
+      tag: "writing",
+      summary: "The pieces of prompt text holders declared for one launch line, by part, order, holder and key.",
+      parameters: query::<PromptsQuery>(g),
+      answers: vec![(200, json_answer::<Prompts>(g))],
+      codes: vec![BadRequest],
+      ..Default::default()
+    },
+    Route {
+      method: "get",
       path: "/brains",
       id: "listBrains",
       tag: "brains",
@@ -321,8 +334,9 @@ fn brain_routes(g: &mut SchemaGenerator) -> Vec<Route> {
       path: "/declarations",
       id: "declareMemories",
       tag: "brains",
-      summary: "Stand a holder's whole set in every agent's brain: what is declared is written, what no longer \
-                stands for the key is closed, and what already stands as declared is left.",
+      summary: "Stand a holder's whole set: its memories in every agent's brain and its pieces of prompt text: \
+                what is declared is written, what no longer stands for the key is closed, and what already stands \
+                as declared is left.",
       body: body::<Declaration>(g),
       answers: vec![(201, json_answer::<Declared>(g)), (200, json_answer::<Declared>(g))],
       codes: vec![BadRequest, Conflict],

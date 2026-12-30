@@ -473,6 +473,7 @@ async fn a_closed_row_and_a_held_row_take_no_fix() {
 
   client
     .declare(&Declaration {
+      prompts: vec![],
       within: None,
       held_by: "holder-a".to_owned(),
       memories: vec![DeclaredMemory {

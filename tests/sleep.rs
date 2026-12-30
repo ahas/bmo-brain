@@ -1091,6 +1091,7 @@ async fn a_fixed_order_and_a_holders_order_are_never_held_back() {
   .unwrap();
   client
     .declare(&Declaration {
+      prompts: vec![],
       within: None,
       held_by: "holder-a".to_owned(),
       memories: vec![declared],

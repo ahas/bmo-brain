@@ -16,7 +16,9 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use bmo_brain_client::{ErrorCode, Health, NodeRef, RecallReport, RecallReportQuery, Role, WireError};
+use bmo_brain_client::{
+  ErrorCode, Health, NodeRef, Prompts, PromptsQuery, RecallReport, RecallReportQuery, Role, WireError,
+};
 use serde::de::DeserializeOwned;
 use tokio::sync::watch;
 
@@ -291,10 +293,14 @@ async fn guarded(request: Request, next: Next) -> Response {
 }
 
 /// The discipline a chat agent's system prompt carries (docs/design.md, 「Writing」).
-pub const DISCIPLINE: &str = include_str!("../../skills/brain-harness/every-turn.md");
+pub const DISCIPLINE: &str = include_str!("../../deploy/guidance/every-turn.md");
 
 async fn discipline() -> Response {
   ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], DISCIPLINE).into_response()
+}
+
+async fn prompts(State(brain): State<Brain>, Query(query): Query<PromptsQuery>) -> Answer<Json<Prompts>> {
+  Ok(Json(brain.store.prompts(query.line).await?))
 }
 
 async fn no_route() -> ApiError {
@@ -331,6 +337,7 @@ pub fn router(brain: Brain) -> Router {
     .route("/recall-times", axum::routing::get(recall_times))
     .route("/events", axum::routing::get(events::events))
     .route("/discipline", axum::routing::get(discipline))
+    .route("/prompts", axum::routing::get(prompts))
     .route("/console-manifest", axum::routing::get(console::manifest))
     .route("/console-bundle/words", axum::routing::get(console::words))
     .route("/console-bundle/{file}", axum::routing::get(console::file))

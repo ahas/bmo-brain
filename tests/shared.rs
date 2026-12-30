@@ -114,6 +114,7 @@ async fn filled(client: &BrainClient, brain: i64) -> (Vec<i64>, Vec<i64>, Vec<i6
   never.push(closed);
   client
     .declare(&Declaration {
+      prompts: vec![],
       within: None,
       held_by: "holder-a".to_owned(),
       memories: vec![DeclaredMemory {

@@ -40,7 +40,7 @@ always = true
   .unwrap();
 
   assert_eq!(
-    held.declaration(),
+    held.declaration(std::path::Path::new(".")).unwrap(),
     json!({ "heldBy": "service-a", "memories": [
       { "key": "when", "type": "tip", "text": "Use service a so.", "situations": ["a situation of service a"], "always": true, "importance": 7 },
       { "key": "tied", "type": "rule", "text": "Close what you open.",
@@ -134,4 +134,40 @@ fn a_holder_presents_the_key_of_its_own_unit_where_the_data_root_holds_one_else_
   assert_eq!(bmo_brain::holder::bearer(&root, "unit-a", &reached), "key-a");
   assert_eq!(bmo_brain::holder::bearer(&root, "unit-b", &reached), "the-token");
   assert_eq!(bmo_brain::holder::bearer(&root, "../unit-a", &reached), "the-token");
+}
+
+#[test]
+fn a_piece_s_words_are_its_file_under_the_holder_file_s_folder() {
+  let root = folder("pieces");
+  let set = root.join("set");
+  std::fs::create_dir_all(set.join("guidance")).unwrap();
+  std::fs::write(set.join("guidance/tags.md"), "[a]: do so.\n").unwrap();
+  std::fs::write(set.join("guidance/empty.md"), "\n").unwrap();
+  std::fs::write(root.join("outside.md"), "not the holder's.\n").unwrap();
+  std::os::unix::fs::symlink(root.join("outside.md"), set.join("guidance/link.md")).unwrap();
+  let declaring = |file: &str| -> Result<serde_json::Value, String> {
+    let toml = format!(
+      "held_by = \"service-a\"\n[[prompt]]\nkey = \"a.tags\"\nline = \"chat\"\npart = \"tags\"\nfile = \"{file}\"\n"
+    );
+    toml::from_str::<HolderFile>(&toml).unwrap().declaration(&set)
+  };
+
+  assert_eq!(declaring("guidance/tags.md").unwrap()["prompts"][0]["text"], "[a]: do so.");
+  for outside in ["../outside.md", "guidance/link.md"] {
+    assert!(declaring(outside).unwrap_err().contains("outside the folder"), "{outside}");
+  }
+  assert!(declaring("guidance/empty.md").unwrap_err().contains("is empty"));
+  assert!(declaring("guidance/none.md").unwrap_err().contains("could not be read"));
+}
+
+#[test]
+fn the_brain_s_own_file_declares_every_piece_it_names() {
+  let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy");
+  let held: HolderFile =
+    toml::from_str(&std::fs::read_to_string(folder.join("brain-holder.toml")).unwrap()).unwrap();
+
+  let body = held.declaration(&folder).unwrap();
+
+  assert_eq!(body["prompts"].as_array().unwrap().len(), held.prompts.len());
+  assert!(!held.prompts.is_empty());
 }

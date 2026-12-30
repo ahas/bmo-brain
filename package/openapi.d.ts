@@ -895,7 +895,7 @@ export interface paths {
         /** The holders that stand: each key and how many brains hold its rows and how many rows stand. */
         get: operations["listHolders"];
         put?: never;
-        /** Stand a holder's whole set in every agent's brain: what is declared is written, what no longer stands for the key is closed, and what already stands as declared is left. */
+        /** Stand a holder's whole set: its memories in every agent's brain and its pieces of prompt text: what is declared is written, what no longer stands for the key is closed, and what already stands as declared is left. */
         post: operations["declareMemories"];
         delete?: never;
         options?: never;
@@ -1067,6 +1067,23 @@ export interface paths {
         put?: never;
         /** Join the keys one person is known by, in every brain: the subjects under any of them become one, found by each; zeros where nothing was left to join. */
         post: operations["joinPerson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The pieces of prompt text holders declared for one launch line, by part, order, holder and key. */
+        get: operations["listPrompts"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1448,12 +1465,20 @@ export interface components {
             /** @description Days of every year; a day the month lacks is its last. */
             yearDays?: components["schemas"]["MonthDay"][];
         };
-        /** @description A holder's whole standing set, declared in one call. */
+        /** @description A holder's whole standing set, declared in one call: its memories, its pieces of prompt text, or both. */
         Declaration: {
             /** @description The holder's key, its own word for itself. */
             heldBy: string;
-            /** @description The rows that stand, 1 to 100. */
+            /**
+             * @description The rows that stand, at most 100.
+             * @default []
+             */
             memories: components["schemas"]["DeclaredMemory"][];
+            /**
+             * @description The pieces of prompt text that stand, at most 100; a declaration naming `within` carries none.
+             * @default []
+             */
+            prompts: components["schemas"]["DeclaredPrompt"][];
             /** @description The brains the set stands in; every agent's brain where none is named. */
             within?: components["schemas"]["HolderReach"] | null;
         };
@@ -1475,6 +1500,12 @@ export interface components {
              * @description Its live rows, every brain counted.
              */
             memories: number;
+            /**
+             * Format: int64
+             * @description Its pieces of prompt text that stand.
+             * @default 0
+             */
+            prompts: number;
             /**
              * Format: int64
              * @description Rows written.
@@ -1520,6 +1551,31 @@ export interface components {
              * @description When it began to hold; now where none is given.
              */
             validFrom?: number | null;
+        };
+        /** @description One piece of prompt text a holder declares (`docs/design.md`, 「What a holder leaves」). */
+        DeclaredPrompt: {
+            /** @description The holder's own identifier for the piece, unique among its pieces. */
+            key: string;
+            line: components["schemas"]["PromptLine"];
+            /**
+             * Format: int64
+             * @description Where it stands among the pieces of one place, lowest first.
+             * @default 0
+             */
+            order: number;
+            /** @description The place in the line's prompt the piece stands at, in the composer's words. */
+            part: string;
+            /**
+             * @description The roles it is held to; every role where none is named.
+             * @default []
+             */
+            roles: string[];
+            text: string;
+            /**
+             * @description The moments it is held to; every moment where none is named.
+             * @default []
+             */
+            when: components["schemas"]["PromptWhen"][];
         };
         /** @description A pair of live rows about one subject that may say one thing, with why it stands as a candidate. */
         DuplicateCandidate: {
@@ -1689,6 +1745,18 @@ export interface components {
              */
             searches: components["schemas"]["SearchCount"][];
             version: string;
+        };
+        /** @description A piece that stands, with the holder that declared it. */
+        HeldPrompt: {
+            heldBy: string;
+            key: string;
+            line: components["schemas"]["PromptLine"];
+            /** Format: int64 */
+            order: number;
+            part: string;
+            roles: string[];
+            text: string;
+            when: components["schemas"]["PromptWhen"][];
         };
         /** @description A reading that handed memories out. */
         Hits: {
@@ -2627,6 +2695,20 @@ export interface components {
              * @description Its place among the rows the probe's recall chose, from one; null where not found.
              */
             rank: number | null;
+        };
+        /**
+         * @description The launch line a piece of prompt text goes into.
+         * @enum {string}
+         */
+        PromptLine: "chat" | "worker";
+        /**
+         * @description A moment a piece is held to: the part a session takes in a live talk.
+         * @enum {string}
+         */
+        PromptWhen: "talk-apart" | "talk-working" | "talk-beside";
+        /** @description The pieces of one line, by part, order, holder and key. */
+        Prompts: {
+            items: components["schemas"]["HeldPrompt"][];
         };
         ReadTurn: {
             /**
@@ -4158,10 +4240,22 @@ export interface components {
         /** @description What a withdrawal would close now, nothing changed. */
         WithdrawalCounts: {
             counts: components["schemas"]["BrainsHeld"];
+            /**
+             * Format: int64
+             * @description Its pieces of prompt text.
+             * @default 0
+             */
+            prompts: number;
         };
         /** @description What a withdrawal closed. */
         Withdrawn: {
             closed: components["schemas"]["BrainsHeld"];
+            /**
+             * Format: int64
+             * @description The pieces of prompt text taken away.
+             * @default 0
+             */
+            prompts: number;
         };
         /** @description One wording of an order. */
         Wording: {
@@ -6747,6 +6841,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonJoined"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listPrompts: {
+        parameters: {
+            query: {
+                line: components["schemas"]["PromptLine"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Prompts"];
                 };
             };
             400: components["responses"]["BadRequest"];

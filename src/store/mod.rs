@@ -27,6 +27,7 @@ pub(crate) mod nodes;
 pub mod orgs;
 pub mod people;
 mod persona;
+mod prompts;
 pub mod ranking;
 pub(crate) mod reading;
 mod readings;

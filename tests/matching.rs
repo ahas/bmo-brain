@@ -228,6 +228,7 @@ async fn a_declared_instruction_attaches_by_its_node_and_every_other_one_as_befo
     ..Default::default()
   };
   let declaration = Declaration {
+    prompts: vec![],
     held_by: "holder-a".to_owned(),
     memories: vec![held("a.asked", "asked request"), held("a.done", "finished done")],
     within: None,
@@ -235,6 +236,7 @@ async fn a_declared_instruction_attaches_by_its_node_and_every_other_one_as_befo
   client.declare(&declaration).await.unwrap();
   // A held row declared as always on and tied since, as a move ties it.
   let conditioned = Declaration {
+    prompts: vec![],
     held_by: "holder-b".to_owned(),
     memories: vec![DeclaredMemory {
       key: "b.old".to_owned(),

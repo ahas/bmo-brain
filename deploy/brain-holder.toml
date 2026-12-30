@@ -1,5 +1,5 @@
-# The brain's standing line in every agent's brain: when to write a lesson (docs/boundary-api.md, 「Declarations
-# and holders」). How the tools are called is their manuals', handed with a tool's first call.
+# The brain's standing lines in every agent's brain, and its pieces of the agents' prompts (docs/boundary-api.md,
+# 「Declarations and holders」). How the tools are called is their manuals', handed with a tool's first call.
 held_by = "brain"
 
 [[memory]]
@@ -15,3 +15,62 @@ type = "tip"
 text = "Write a promise that waits on a time or an event as a memory with a schedule (bmo/brain_learn with schedule, changed by bmo/brain_schedule), not as a wait, and tell the person the time read back from the answer."
 situations = ["someone asks to be reminded, or something is to be done later, at a time or once something happens"]
 always = true
+
+# The brain's share of the prompts: each piece stands where the composer's place of the name `part` is,
+# among other holders' pieces by `order`.
+
+[[prompt]]
+key = "brain.chat-memory"
+line = "chat"
+part = "memory"
+order = 10
+file = "guidance/chat-memory.md"
+
+[[prompt]]
+key = "brain.frame"
+line = "chat"
+part = "frame"
+order = 10
+file = "guidance/chat-frame.md"
+
+[[prompt]]
+key = "brain.tools"
+line = "chat"
+part = "tools"
+order = 10
+file = "guidance/chat-tools.md"
+
+[[prompt]]
+key = "brain.every-turn"
+line = "chat"
+part = "disciplines"
+order = 10
+file = "guidance/every-turn.md"
+
+[[prompt]]
+key = "brain.tags-recall"
+line = "chat"
+part = "tags"
+order = 40
+file = "guidance/chat-tags-recall.md"
+
+[[prompt]]
+key = "brain.tags-consolidate"
+line = "chat"
+part = "tags"
+order = 50
+file = "guidance/chat-tags-consolidate.md"
+
+[[prompt]]
+key = "brain.worker-memory"
+line = "worker"
+part = "memory"
+order = 10
+file = "guidance/worker-memory.md"
+
+[[prompt]]
+key = "brain.worker-memory-keeping"
+line = "worker"
+part = "memory"
+order = 30
+file = "guidance/worker-memory-keeping.md"

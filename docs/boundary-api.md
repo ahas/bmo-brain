@@ -239,10 +239,23 @@ answered 403 `forbidden`.
 
 | Route | Does | Answers |
 |---|---|---|
-| `POST /declarations` | stands a holder's whole set: `heldBy` and `memories` (1 to 100, each `key` (required, unique among the holder's), `type`, `text`, `actorName` (the holder's key where none), `subjects` (each `type` and `key`, made where none stands), `importance` (5 where none), `validFrom` (now where none), `situations` and `matters` (each node's words), `always`, `labels`), and `within` where it names a reach: `{"accountKey"}`, every brain of the kind `agent` that account owns, or `{"accountKey", "agentKey"}` with `kind` `org`, that one org brain; with no `within`, every brain of the kind `agent`. A reach naming no brain that stands is refused 409 `conflict`. A declaration naming another reach than the holder's last closes, as `holder-withdrawn`, the rows standing in a brain the new reach leaves out. What stands for the key is made to stand as declared: an equal row is left, a missing one is written, and one the call no longer carries or that stands with other words is closed `invalidated`, its reason `holder-replaced` for a row the call rewrites and `holder-withdrawn` for one it leaves out | 201, the standing set; 200 the same where every declared row already stood as declared; 400 for a body that is not the shape the route takes; 409 `conflict` where no brain of the kind `agent` stands to hold it |
+| `POST /declarations` | stands a holder's whole set: `heldBy`, `memories`, `prompts` (「Pieces of prompt text」) or both, `memories` (at most 100, each `key` (required, unique among the holder's), `type`, `text`, `actorName` (the holder's key where none), `subjects` (each `type` and `key`, made where none stands), `importance` (5 where none), `validFrom` (now where none), `situations` and `matters` (each node's words), `always`, `labels`), and `within` where it names a reach: `{"accountKey"}`, every brain of the kind `agent` that account owns, or `{"accountKey", "agentKey"}` with `kind` `org`, that one org brain; with no `within`, every brain of the kind `agent`. A reach naming no brain that stands is refused 409 `conflict`. A declaration naming another reach than the holder's last closes, as `holder-withdrawn`, the rows standing in a brain the new reach leaves out. What stands for the key is made to stand as declared: an equal row is left, a missing one is written, and one the call no longer carries or that stands with other words is closed `invalidated`, its reason `holder-replaced` for a row the call rewrites and `holder-withdrawn` for one it leaves out | 201, the standing set; 200 the same where every declared row already stood as declared; 400 for a body that is not the shape the route takes; 409 `conflict` where no brain of the kind `agent` stands to hold it and the call neither carries nor changes a piece |
+| `GET /prompts?line=` | the pieces of one launch line, `chat` or `worker`, by `part`, `order`, `heldBy` and `key`, every holder's in one answer; asks of a key what `GET /discipline` asks | 200, `{"items": [{"heldBy", "key", "line", "part", "order", "when", "roles", "text"}]}` |
 | `GET /declarations` | the holders that stand: each `heldBy`, `brains` (how many brains hold a live row of it) and `memories` (its live rows), by `q` (words the key holds), the key's own order | 200, a page |
-| `GET /holders/{holderKey}/removal` | counts what the withdrawal below would close now, changing nothing | 200, `{"counts": {"brains", "memories"}}` |
-| `DELETE /holders/{holderKey}` | withdraws the holder: every live row of that key in every brain is moved to `invalidated` with `validTo` and `supersededAt` the moment and the reason `holder-withdrawn`, and no other row is touched | 200, `{"closed": {"brains", "memories"}}`; 400 for a key that is no key; the same again where nothing stands |
+| `GET /holders/{holderKey}/removal` | counts what the withdrawal below would close now, changing nothing | 200, `{"counts": {"brains", "memories"}, "prompts"}` |
+| `DELETE /holders/{holderKey}` | withdraws the holder: every live row of that key in every brain is moved to `invalidated` with `validTo` and `supersededAt` the moment and the reason `holder-withdrawn`, its pieces are taken away, and no other row is touched | 200, `{"closed": {"brains", "memories"}, "prompts"}`; 400 for a key that is no key; the same again where nothing stands |
+
+#### Pieces of prompt text
+
+`prompts` are the holder's pieces of the agents' prompts, at most 100, each `key` (required, unique among the
+holder's pieces), `line` (`chat` or `worker`), `part` (the composer's word for a place in that line's prompt),
+`order` (0 where none), `when` (any of `talk-apart`, `talk-working` and `talk-beside`; every moment where none),
+`roles` (every role where none) and `text`. The brain keeps them by the holder's key, outside every brain, and
+reads nothing in `part` or `roles`. A declaration replaces the holder's pieces whole, one carrying none taking
+them away. They stand where no brain does: a declaration carrying pieces is then answered with `brains` 0, its
+memories left undeclared. A declaration naming `within` carries none. Where the pieces of a line, every holder's
+counted, would come to more than 32,000 bytes, the declaration is refused 400 naming each holder's bytes, and
+what stood stays.
 
 A declared row is equal to a standing one where its `key`, `type`, `text`, subjects, `importance`,
 `labels` all match and, where it names `situations`, `matters` or `always`, the nodes declared before are the ones those words name; `validFrom` and the writer's name are not asked,
@@ -258,7 +271,10 @@ stand a row over its key. Its use is recorded as any other row's is.
 **A service declares its set from its own repository through the brain's command.** `bmo-brain holder declare
 <file>` reads a holder's set from a TOML file — `held_by`, the holder's key, and one `[[memory]]` table a row,
 each `key`, `type`, `text`, and where given `importance`, `situations`, `matters` and `always`; a key stands once in a
-brain across every holder, so a service keys its rows by its own name, `<service>.<word>` — and stands it with `POST
+brain across every holder, so a service keys its rows by its own name, `<service>.<word>` — and one `[[prompt]]`
+table a piece, each `key`, `line`, `part`, `file`, and where given `order`, `when` and `roles`; `file` is read from
+the TOML file's folder, refused where it is empty or leads outside that folder, and the piece's text is the file's
+without its last newline — and stands it with `POST
 /declarations`; `bmo-brain holder withdraw <key>` withdraws the holder with `DELETE /holders/{holderKey}`. Both
 reach the brain at the address and with the token the data root's `env/brain.env` holds, the file the tool reads
 (「Its tool」), the data root `BMO_DATA_DIR` names or `~/.local/share/bmo/data`, and where neither `BMO_DATA_DIR`
@@ -502,7 +518,7 @@ A `told` or `inferred` learning of type `fact` is written as a `rumor`, and repl
 kept in the row's labels. The recall answer carries `unconsolidatedImportance`, the sum of the importance of
 the unconsolidated episodes, and `consolidationDue`, whether it has reached the brain's threshold.
 
-The skill ships the discipline a chat agent's system prompt carries, `skills/brain-harness/every-turn.md`: a
+The repository ships the discipline a chat agent's system prompt carries, `deploy/guidance/every-turn.md`: a
 short text saying to follow the recall and what a tool's first call hands, to look up what the recall does not
 hold, to write what it learns in the turn, and never to speak of the brain in a room. How each kind of memory is
 written is the tool's manual (「Its tool」), never the discipline.
@@ -645,7 +661,7 @@ layer's own bundle build.
   to holds the relation the route asks on the object of the route's kind, and answers 403 `forbidden` where it holds
   nothing or the key is unknown, and 500 `failed` where the account service does not answer. A read asks `viewer`, any
   other method `editor`. The objects are `brain/brain:<id>` under `/brains/{brainId}`, `brain/brain:*` for the
-  brains' lists and `/org-topics`, `brain/removal:*` for `/accounts` and `/org-units`, `brain/room:*` for
+  brains' lists, `/org-topics` and `/prompts`, `brain/removal:*` for `/accounts` and `/org-units`, `brain/room:*` for
   `/room-moves`, `brain/person:*` for `/person-joins`, `brain/holiday:*` for `/holidays`, `brain/signal:*` for `/signals`, `brain/anchor:*` for `/anchors`, `brain/declaration:*` for `/declarations` and `/holders`,
   `brain/stream:events` for `/events`, `brain/console:bundle` for the console bundle's files and `brain/health:root`
   for `/health`.
@@ -824,7 +840,7 @@ host's call protocol states.
   deployment passes; a registration that a supporting host refuses fails the deployment.
 
 `GET /discipline` answers `text/plain`: the discipline a chat agent's system prompt carries, how it reads and
-writes its brain every turn, the same text the skill ships as `every-turn.md`.
+writes its brain every turn, the text of `deploy/guidance/every-turn.md`, which the brain also declares as a piece.
 
 ## The memory tool
 

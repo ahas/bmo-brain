@@ -1061,7 +1061,7 @@ caller gives, reads nothing in it, and lets that key alone, and nothing else, en
   makes what stands for that key stand as declared: a declared row that already stands as declared is left
   where it is, one that does not stand is written, and a live row of that key the call no longer carries, or
   that stands with other words, is closed. The answer counts what came to be, and the same call over a set
-  that already stands writes and closes nothing. A declaration is refused where no agent's brain stands to
+  that already stands writes and closes nothing. A declaration of rows alone is refused where no agent's brain stands to
   hold it.
 - **It stands in the brains its reach names, every agent's brain where it names none.** A declaration may
   name its reach, `within`, by the keys the caller gives, which the brain reads as keys and nothing more: an
@@ -1084,6 +1084,11 @@ caller gives, reads nothing in it, and lets that key alone, and nothing else, en
   with the reason `holder-withdrawn`, and touches no other row. It answers what it closed and is the same
   again where nothing stands. Nothing is deleted: a closed held row stays readable in its lineage, and the
   holder's next declaration begins a new one.
+- **A holder also leaves pieces of the agents' prompts.** A declaration may carry text a launch line's system
+  prompt is to hold: each piece names its line, the place in it, its order there and the moments and roles it is
+  held to. A piece is no memory: the brain keeps it under the holder's key outside every brain, hands a line's
+  pieces to whoever composes the prompt, in an order that stays the same while the pieces do, and reads nothing
+  in their words. The holder's next declaration replaces them whole and its withdrawal takes them away.
 - **A skill is a held row like any other.** How a thing is used is the words its holder declares, beside the
   row that says when to reach for them. The type, the key, the conditions and the length are the holder's;
   the brain hands them out, keeps them from change and withdraws them exactly as it does a one-line rule.

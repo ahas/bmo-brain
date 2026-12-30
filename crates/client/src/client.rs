@@ -18,11 +18,11 @@ use crate::{
   Injected, Layer, LayerChange, LayersQuery, Learned, Learning, MemoriesQuery, Memory, MemoryFix,
   MemoryMerge, MemoryMove, MemoryVersion, MissesQuery, NewBrain, NewLayer, NewMemory, NewNode, NewSubject,
   NodeLinking, Occurrence, OrgTopic, OrgTopicsQuery, OrgUnitQuery, PairsApart, PeopleQuery, PersonJoin,
-  PersonJoined, PersonaQuery, Phrasing, PhrasingQuery, Recall, RecallAsk, Recorded, RemovalCounts, Removed,
-  Restoration, RoomMove, RoomMoved, SearchMiss, SharedRecallAsk, SharedRoomQuery, SharedSimilarAsk,
-  SheetQuery, SignalTaken, Similar, SimilarAsk, Subject, SubjectChange, SubjectsQuery, TalliesQuery, Tally,
-  TypeCount, TypesQuery, UnconsolidatedEpisode, UnconsolidatedQuery, UnlinkQuery, WithdrawalCounts,
-  Withdrawn,
+  PersonJoined, PersonaQuery, Phrasing, PhrasingQuery, PromptLine, Prompts, PromptsQuery, Recall,
+  RecallAsk, Recorded, RemovalCounts, Removed, Restoration, RoomMove, RoomMoved, SearchMiss,
+  SharedRecallAsk, SharedRoomQuery, SharedSimilarAsk, SheetQuery, SignalTaken, Similar, SimilarAsk,
+  Subject, SubjectChange, SubjectsQuery, TalliesQuery, Tally, TypeCount, TypesQuery, UnconsolidatedEpisode,
+  UnconsolidatedQuery, UnlinkQuery, WithdrawalCounts, Withdrawn,
 };
 use crate::{
   Cursor, HolidayYear, ScheduleChange, SchedulePreview, ScheduleReading, ScheduleStatus, ScheduledMemory,
@@ -697,6 +697,11 @@ impl BrainClient {
     self
       .answered(self.send(Method::POST, &["brains", &brain_id.to_string(), "consolidated"], body))
       .await
+  }
+
+  /// `GET /prompts`
+  pub async fn prompts(&self, line: PromptLine) -> Answer<Prompts> {
+    self.answered(self.get(&["prompts"], &PromptsQuery { line })).await
   }
 
   /// `GET /discipline`

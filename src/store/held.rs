@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bmo_brain_client::{
   BrainKind, BrainsHeld, Declaration, Declared, DeclaredMemory, Holder, HolderReach, HoldersQuery, Labels,
-  NewMemory, Page, Relation, SubjectKey, SubjectRef,
+  NewMemory, Page, Relation, SubjectKey, SubjectRef, WithdrawalCounts, Withdrawn,
 };
 use sqlx::PgConnection;
 
@@ -16,6 +16,7 @@ use super::conflicts::reopen_as;
 use super::nodes::{
   ALWAYS_KEY, Embedded, Link, MATTER, SITUATION, hold_brain, links_by_row, node_text, standing_node,
 };
+use super::prompts::{self, hold_prompts, stand_prompts, withdraw_prompts};
 use super::rows::keyed_row;
 use super::sheets::written_type;
 use super::subjects::own_keys;
@@ -116,12 +117,20 @@ fn declared_ties(memory: &DeclaredMemory) -> Option<Vec<(&'static str, &str)>> {
 /// each, and every field of every row within what a row takes.
 fn declared_rule(body: &Declaration) -> Held<()> {
   key_rule("heldBy", &body.held_by)?;
-  if body.memories.is_empty() || body.memories.len() > DECLARED_MOST {
-    return Err(Fault::BadRequest(format!(
-      "memories holds {}; a declaration holds 1 to {DECLARED_MOST}.",
-      body.memories.len()
-    )));
+  if body.memories.is_empty() && body.prompts.is_empty() {
+    return Err(Fault::BadRequest("A declaration holds memories, prompts or both.".to_owned()));
   }
+  for (field, held) in [("memories", body.memories.len()), ("prompts", body.prompts.len())] {
+    if held > DECLARED_MOST {
+      return Err(Fault::BadRequest(format!(
+        "{field} holds {held}; a declaration holds at most {DECLARED_MOST}."
+      )));
+    }
+  }
+  if body.within.is_some() && !body.prompts.is_empty() {
+    return Err(Fault::BadRequest("A declaration naming within carries no prompts.".to_owned()));
+  }
+  prompts::declared_rule(&body.prompts)?;
 
   let mut named: BTreeSet<&str> = BTreeSet::new();
   for memory in &body.memories {
@@ -149,8 +158,9 @@ fn declared_rule(body: &Declaration) -> Held<()> {
 impl Store {
   /// A holder's whole set stood in every agent's brain: what stands as declared is left, what does not stand is
   /// written, and what the set no longer carries or stands otherwise is closed. The act is the same again where
-  /// nothing differs.
-  pub async fn declare(&self, body: &Declaration) -> Held<Declared> {
+  /// nothing differs. Its pieces of prompt text are replaced with them, and stand where no brain does; the
+  /// answer comes with whether they changed.
+  pub async fn declare(&self, body: &Declaration) -> Held<(Declared, bool)> {
     declared_rule(body)?;
 
     let holder = body.held_by.as_str();
@@ -161,8 +171,20 @@ impl Store {
     }
 
     let mut tx = self.begin().await?;
+    hold_prompts(&mut tx).await?;
+    let prompts_changed = stand_prompts(&mut tx, holder, &body.prompts).await?;
+    let pieces = body.prompts.len() as i64;
     let brains = reached_brains(&mut tx, body.within.as_ref()).await?;
     if brains.is_empty() {
+      if !body.prompts.is_empty() || prompts_changed {
+        self.commit(tx).await?;
+        let declared = Declared {
+          held_by: body.held_by.clone(),
+          prompts: pieces,
+          ..Default::default()
+        };
+        return Ok((declared, prompts_changed));
+      }
       return Err(Fault::Conflict(match &body.within {
         None => "No brain of the kind agent stands, so nothing holds a declaration; it is declared again once one \
                  does."
@@ -200,6 +222,7 @@ impl Store {
       held_by: body.held_by.clone(),
       brains: brains.len() as i64,
       closed: closed_outside,
+      prompts: pieces,
       ..Default::default()
     };
     for brain_id in brains {
@@ -272,16 +295,17 @@ impl Store {
     .fetch_one(&mut *tx)
     .await?;
     self.commit(tx).await?;
-    Ok(declared)
+    Ok((declared, prompts_changed))
   }
 
-  /// The holders with live rows, by key.
+  /// The holders with live rows or pieces of prompt text, by key.
   pub async fn holders(&self, query: &HoldersQuery) -> Held<Page<Holder>> {
     let limit = super::limit(query.limit)?;
     let rows: Vec<(String, i64, i64)> = sqlx::query_as(
-      "SELECT held_by, COUNT(DISTINCT brain_id)::BIGINT, COUNT(*)::BIGINT FROM memories \
-       WHERE held_by IS NOT NULL AND status IN ('active', 'pending') \
-         AND ($1::TEXT IS NULL OR held_by ILIKE $2) AND ($3::TEXT IS NULL OR held_by > $3) \
+      "SELECT held_by, COUNT(DISTINCT brain_id)::BIGINT, COUNT(brain_id)::BIGINT FROM ( \
+         SELECT held_by, brain_id FROM memories WHERE held_by IS NOT NULL AND status IN ('active', 'pending') \
+         UNION ALL SELECT held_by, NULL FROM holder_prompts) AS standing \
+       WHERE ($1::TEXT IS NULL OR held_by ILIKE $2) AND ($3::TEXT IS NULL OR held_by > $3) \
        GROUP BY held_by ORDER BY held_by LIMIT $4",
     )
     .bind(query.q.as_deref())
@@ -302,7 +326,7 @@ impl Store {
   }
 
   /// What withdrawing one holder's key would close now, nothing changed.
-  pub async fn holder_held(&self, holder: &str) -> Held<BrainsHeld> {
+  pub async fn holder_held(&self, holder: &str) -> Held<WithdrawalCounts> {
     key_rule("holderKey", holder)?;
     let (brains, memories): (i64, i64) = sqlx::query_as(
       "SELECT COUNT(DISTINCT brain_id)::BIGINT, COUNT(*)::BIGINT FROM memories \
@@ -311,15 +335,24 @@ impl Store {
     .bind(holder)
     .fetch_one(&mut *self.connection().await?)
     .await?;
-    Ok(BrainsHeld { brains, memories })
+    let prompts = sqlx::query_scalar("SELECT COUNT(*) FROM holder_prompts WHERE held_by = $1")
+      .bind(holder)
+      .fetch_one(&mut *self.connection().await?)
+      .await?;
+    Ok(WithdrawalCounts {
+      counts: BrainsHeld { brains, memories },
+      prompts,
+    })
   }
 
   /// Every live row of one holder's key closed in every brain, each with its own `memory.moved` event, in one
   /// transaction; where nothing stands, nothing is done and zeros are answered.
-  pub async fn holder_withdraw(&self, holder: &str) -> Held<BrainsHeld> {
+  pub async fn holder_withdraw(&self, holder: &str) -> Held<Withdrawn> {
     key_rule("holderKey", holder)?;
     let at = now();
     let mut tx = self.begin().await?;
+    hold_prompts(&mut tx).await?;
+    let prompts = withdraw_prompts(&mut tx, holder).await?;
     let rows: Vec<MemoryRow> = sqlx::query_as(&format!(
       "SELECT {} FROM memories WHERE held_by = $1 AND status IN ('active', 'pending') ORDER BY brain_id, id",
       super::versions::MEMORY_COLUMNS
@@ -337,7 +370,7 @@ impl Store {
     closed.brains = brains.len() as i64;
     keep_reach(&mut tx, holder, None, at).await?;
     self.commit(tx).await?;
-    Ok(closed)
+    Ok(Withdrawn { closed, prompts })
   }
 
   /// The rows every standing declaration leaves, written into a brain as it is made, so an agent arriving after
