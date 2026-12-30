@@ -2,6 +2,7 @@
 //! module of it, sharing the process.
 
 mod experience;
+mod guidance;
 mod support;
 
 mod account_service;
