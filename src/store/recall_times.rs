@@ -1,7 +1,7 @@
 //! The time each counted recall took, kept for reading later (docs/design.md, 「Recall」): a row written once the
 //! recall is answered, or left, holding no words of the ask, and what the rows of a span of time come to.
 
-use bmo_brain_client::{KeptRecall, RecallReport, RecallReportQuery};
+use bmo_brain_client::{KeptRecall, RecallReport, RecallReportQuery, ReviewAsks};
 use sqlx::FromRow;
 
 use super::{Held, Store, now};
@@ -132,6 +132,14 @@ impl Store {
     .bind(SLOWEST)
     .fetch_all(&mut *conn)
     .await?;
+    let asks: Vec<(String, i64, i64)> = sqlx::query_as(
+      "SELECT purpose, count(*) FILTER (WHERE sent), count(*) FILTER (WHERE NOT sent) \
+       FROM review_asks WHERE at >= $1 AND at <= $2 GROUP BY purpose ORDER BY purpose",
+    )
+    .bind(since)
+    .bind(until)
+    .fetch_all(&mut *conn)
+    .await?;
     Ok(RecallReport {
       since,
       until,
@@ -165,6 +173,14 @@ impl Store {
           ranked: i64::from(row.ranked),
           by_meaning: row.by_meaning,
           outcome: row.outcome,
+        })
+        .collect(),
+      asks: asks
+        .into_iter()
+        .map(|(purpose, sent, unsent)| ReviewAsks {
+          purpose,
+          sent,
+          unsent,
         })
         .collect(),
     })

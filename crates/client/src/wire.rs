@@ -237,6 +237,21 @@ pub struct RecallReport {
   pub reads_waiting: i64,
   /// The slowest ten, slowest first.
   pub slowest: Vec<KeptRecall>,
+  /// The asks of the reviewer's agent in the span, for each purpose that had any.
+  #[serde(default)]
+  pub asks: Vec<ReviewAsks>,
+}
+
+/// The asks of the reviewer's agent for one purpose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewAsks {
+  /// `reading`, a turn's rows read; `tending`, a brain tended; `base`, memories judged for the base.
+  pub purpose: String,
+  /// Those sent.
+  pub sent: i64,
+  /// Those not sent because the hour's asks were spent.
+  pub unsent: i64,
 }
 
 /// One kept recall.

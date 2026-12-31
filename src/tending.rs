@@ -1,7 +1,7 @@
 //! The tending of a brain (docs/design.md, 「Tending」), run when a caller asks for it: its untied rows tied to
 //! nodes, the rows and nodes that say one thing merged, and its past asks checked for what they no longer reach.
 //! One run of a brain goes at a time, on a task of its own, until nothing is left that it can do; each result is
-//! kept as it comes, so a run the service stopped under is gone on with by the next ask for one.
+//! kept as it comes, so a run the service stopped under is gone on with as the service starts.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
@@ -11,7 +11,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::classifier::{AT_ONCE, numbers, numbers_schema};
+use crate::classifier::{AT_ONCE, Purpose, numbers, numbers_schema};
 use crate::nodes::{gathered, ties_for};
 use crate::store::moves::{Applied, Movable, ProposedSame};
 use crate::store::tending::{Close, Run};
@@ -98,6 +98,22 @@ pub async fn start(store: &Store, brain_id: i64) -> Held<Tending> {
         .to_owned(),
     ));
   }
+  go_on(store, brain_id).await?;
+  state(store, brain_id).await
+}
+
+/// Every run a stopped service left unfinished gone on with; with the review off each ends asking nothing.
+pub async fn resume(store: &Store) -> Held<()> {
+  for brain_id in store.unfinished_runs().await? {
+    if let Err(why) = go_on(store, brain_id).await {
+      eprintln!("bmo-brain: the tending of brain {brain_id} is not gone on with: {why}");
+    }
+  }
+  Ok(())
+}
+
+// The brain's unfinished run, or a new one, driven on a thread of its own; nothing where one is going.
+async fn go_on(store: &Store, brain_id: i64) -> Held<()> {
   if let Some(slot) = Slot::taken(store, brain_id) {
     let run = store.open_run(brain_id).await?;
     // Driven from a thread of its own: the compiler cannot show this future may move between threads, though
@@ -105,7 +121,7 @@ pub async fn start(store: &Store, brain_id: i64) -> Held<Tending> {
     let runtime = tokio::runtime::Handle::current();
     std::thread::spawn(move || runtime.block_on(tend(slot, run)));
   }
-  state(store, brain_id).await
+  Ok(())
 }
 
 /// Passes over the brain while one does something and leaves something.
@@ -188,7 +204,7 @@ async fn tie(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
 
 /// The close pairs sorted and those that are one merged, again while merging makes rows not yet compared.
 async fn merge(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
-  let model = match store.reviewing(PATIENCE) {
+  let model = match store.reviewing(PATIENCE, Purpose::Tending) {
     Ok(Some(model)) => model,
     Ok(None) => return Ok(()),
     Err(why) => {
@@ -296,6 +312,10 @@ async fn merge_same(store: &Store, brain_id: i64, run: &mut Run, same: &[&Close]
 }
 
 async fn check(store: &Store, brain_id: i64, run: &mut Run) -> Held<()> {
+  // Before the asks are listed, which marks those passed by as checked.
+  if !store.reviews() {
+    return Ok(());
+  }
   let mut failures = 0;
   for ask_id in store.asks_to_check(brain_id, run).await? {
     match store.check_ask(brain_id, ask_id).await {

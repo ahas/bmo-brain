@@ -451,11 +451,12 @@ only through the routes every caller reads (`docs/boundary-api.md`, 「Sleep」)
 A tending is the brain's own pass over one brain, run when a caller asks for it and at no other time: it ties
 what stands untied, merges what says one thing, and checks that past asks still reach what they need. It asks
 the reviewer (「The reviewer」), so a service with the review off, or naming no embedding model, refuses it.
+Its questions take what the hour leaves work behind a conversation, so a large one takes hours.
 
 - **One run of a brain goes at a time, behind the answer,** and repeats its three steps while a pass does
   something and leaves something. The state of the latest run is read at any time: whether it is going, its
-  counts, what is left and its last failure. Each result is kept as it comes, so a run cut off is gone on with
-  by the next ask.
+  counts, what is left and its last failure. Each result is kept as it comes, and the service goes on with
+  every unfinished run as it starts; with the review off by then, such a run ends asking and checking nothing.
 - **Ties.** A live memory tied to no node is tied as 「Moving memories onto nodes」 ties one. An instruction
   (a rule, a situation row, a held row) is left on its road, a tie taking it off every turn; so are a sheet, a
   name, a persona piece and an episode. A row judged to take no node is not asked about again.
@@ -728,7 +729,8 @@ The brain answers a block and a list of what it chose.
   embedding model never `words-only`.
 - **Each of those recalls, and each shared one, leaves its times** once it is answered or left: its whole and
   stage times, the rows the reranker was to rank and did, whether it searched by meaning and how it ended, with
-  no words of the ask. They are kept `recall_times_days`.
+  no words of the ask. They are kept `recall_times_days`, as is each question put to the reviewer or given up
+  (「The reviewer」), which the same report counts.
 - **What is owed always stands.** Every live `followup`, `promise`, `check` and `state` row about an `item`
   subject the turn names, and every live `rule` about a `room` or `person` subject it names, its room and its
   speakers among them, and every live `name` about a `person` subject it names, is handed out first in the
@@ -1203,8 +1205,12 @@ administrator reviews each candidate and decides it.
 - **The first start makes the seat:** on where the configuration names a `[classifier]` or the store holds no
   brain but the base, else off.
 - **The process asks little:** one question at a time and `asks_an_hour` in an hour, one asked again counted.
-  Past them a reading is given up, and a tending's or the base's question waits for room; no answer's wait
-  counts the wait for either.
+  A tending's and the base's questions, work behind a conversation, take at most half of them together, rounded
+  up, and one of them stands in line at a time, so a reading waits for one question out at most. Past the
+  hour's asks a reading is given up, told on the error output once an hour, and past them or their half a
+  question behind waits for room; no answer's wait counts the wait for either.
+- **Each question is kept** as it is sent, or given up, with what it was for: `reading`, `tending` or `base`.
+  A start counts the last hour's sent ones, so the hour's bound holds across it.
 - **Without it only the review rests.** Off, or with no gateway configured, nothing is asked and a tending is
   refused; recall answers as ever.
 - **A refusal, or a gateway not reached, rests the readings:** no question is sent for a minute, then one alone
@@ -1379,10 +1385,11 @@ a `pending` row does not ring, and an org brain takes none.
 
 ## What the brain acts on by itself
 
-- **Its clock,** every minute: it prunes its event window, the recall times older than `recall_times_days` and
-  the signals nothing reads, brings every brain it holds up to the database, deletes the noted changes none of
-  them can still need, and wakes its embedder, which another process's write does not reach. The promises that
+- **Its clock,** every minute: it prunes its event window, the recall times and reviewer's questions older
+  than `recall_times_days` and the signals nothing reads, brings every brain it holds up to the database,
+  deletes the noted changes none of them can still need, and wakes its embedder, which another process's write does not reach. The promises that
   fall due are told on a clock of their own (「Schedules」).
+- **An unfinished tending,** at its start, is gone on with (「Tending」).
 - **The base's candidates,** at its start and every half hour: each agent's brain is sifted and what is left is
   judged and raised (「Raising a memory to the base」).
 - **One unit is called:** the receiver, to wake an agent for a promise and to ask a person's private room. The

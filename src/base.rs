@@ -14,7 +14,7 @@ use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use crate::classifier::{AskFault, Model, number};
+use crate::classifier::{AskFault, Model, Purpose, number};
 use crate::store::base::{PassOver, Verdict};
 use crate::store::{Held, Store, now};
 
@@ -214,7 +214,7 @@ pub async fn raise(store: &Store, run: &Run) -> Result<Came, String> {
     .await
     .map_err(|why| why.to_string())?;
   let mut came = Came::default();
-  match store.reviewing(PATIENCE)? {
+  match store.reviewing(PATIENCE, Purpose::Base)? {
     None => came.unjudged = sifted.left.len(),
     Some(model) => {
       let all = Most {
@@ -346,7 +346,7 @@ async fn reviewed(store: &Store, review: &mut BaseReview) -> Result<(), String> 
   }
   queue.append(&mut unread);
   review.waiting = queue.len() as i64;
-  let Some(model) = store.reviewing(PATIENCE)? else {
+  let Some(model) = store.reviewing(PATIENCE, Purpose::Base)? else {
     review.stopped = Some(BaseStopped::NoClassifier);
     return Ok(());
   };

@@ -126,12 +126,11 @@ impl Store {
     Ok(())
   }
 
-  /// The times of recalls written before `before` deleted.
+  /// The times of recalls and the asks of the reviewer written before `before` deleted.
   pub(crate) async fn prune_recall_times(&self, before: i64) -> Held<()> {
-    sqlx::query("DELETE FROM recall_times WHERE at < $1")
-      .bind(before)
-      .execute(&self.pool)
-      .await?;
+    for kept in ["DELETE FROM recall_times WHERE at < $1", "DELETE FROM review_asks WHERE at < $1"] {
+      sqlx::query(kept).bind(before).execute(&self.pool).await?;
+    }
     Ok(())
   }
 

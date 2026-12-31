@@ -13,7 +13,7 @@ const BASELINE: &str = include_str!("../migrations/0001_baseline.sql");
 const HELD_BACK_ORDERS_UNDO: &str = include_str!("../docs/held-back-orders-undo.sql");
 
 // The record every migrated database holds.
-const MIGRATED: [(i64, &str); 23] = [
+const MIGRATED: [(i64, &str); 24] = [
   (1, "baseline"),
   (2, "imported closing labels"),
   (3, "held by"),
@@ -37,6 +37,7 @@ const MIGRATED: [(i64, &str); 23] = [
   (21, "asks by words"),
   (22, "reviewer"),
   (23, "holder prompts"),
+  (24, "review asks"),
 ];
 
 // The record an install from before 1.0.0 holds once every migration of its last release ran.
@@ -164,12 +165,14 @@ fn with_additions(laid: &str) -> String {
     .replace(
       "schedule_anchors.unit",
       "retired_conditions.memory_id bigint NO , retired_conditions.recall_condition text YES , \
-       retired_conditions.release_condition text YES , reviewer.on_ boolean NO , reviewer.agent text YES , \
+       retired_conditions.release_condition text YES , review_asks.at bigint NO , review_asks.purpose text NO , \
+       review_asks.sent boolean NO , reviewer.on_ boolean NO , reviewer.agent text YES , \
        schedule_anchors.unit",
     )
     .replace(
       "CREATE UNIQUE INDEX schedule_anchors_pkey",
       "CREATE UNIQUE INDEX retired_conditions_pkey ON public.retired_conditions USING btree (memory_id), \
+       CREATE INDEX review_asks_by_time ON public.review_asks USING btree (at), \
        CREATE UNIQUE INDEX reviewer_one ON public.reviewer USING btree ((true)), CREATE UNIQUE INDEX schedule_anchors_pkey",
     )
 }

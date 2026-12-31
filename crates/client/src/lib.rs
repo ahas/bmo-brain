@@ -59,5 +59,5 @@ pub use tending::{Tending, TendingCounts, TendingLeft};
 pub use wire::{
   ConsoleManifest, ConsoleWords, Cursor, EmbeddingHealth, ErrorCode, Event, EventsQuery, Health,
   KeptRecall, Labels, Object, Page, RecallHealth, RecallReport, RecallReportQuery, RecallState,
-  RecallTimes, RerankerHealth, Role, SidebarSection, WireError, nullable,
+  RecallTimes, RerankerHealth, ReviewAsks, Role, SidebarSection, WireError, nullable,
 };

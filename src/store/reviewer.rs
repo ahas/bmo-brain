@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use bmo_brain_client::{HttpClient, Reviewer, ReviewerChoice};
+use sqlx::PgPool;
 use tokio::time::Instant;
 
 use super::base::BASE_KEY;
-use super::{Fault, Held, Store};
+use super::{Fault, Held, Store, now};
 use crate::base::ClassifierConfig;
-use crate::classifier::{self, Model, Pace};
+use crate::classifier::{self, Model, Pace, Purpose};
 
 /// The agent asked where none is chosen.
 const DEFAULT_AGENT: &str = "reviewer";
@@ -21,11 +22,15 @@ const NAME_MOST: usize = 200;
 const PAUSE: Duration = Duration::from_secs(60);
 /// The most that pause grows to.
 const PAUSE_MOST: Duration = Duration::from_secs(60 * 60);
+/// How long after a reading given up for the hour's asks is told the next one is told.
+const SPENT_TOLD: Duration = Duration::from_secs(60 * 60);
+/// The window the asks kept are read back over, in milliseconds.
+const HOUR_MS: i64 = 60 * 60 * 1_000;
 /// The longest a reading's client waits for any answer, past what a rule makes a reading wait.
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The gateway the agent is asked through, where one is configured, and the seat.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Seat {
   road: Option<(ClassifierConfig, HttpClient)>,
   state: Mutex<State>,
@@ -39,6 +44,8 @@ struct State {
   /// Counts the choices, so an answer to an ask of an earlier one changes nothing.
   choice: u64,
   rest: Option<Rest>,
+  /// When a reading given up for the hour's asks was last told.
+  spent_told: Option<Instant>,
 }
 
 impl State {
@@ -64,7 +71,7 @@ pub(super) struct Leave {
 }
 
 impl Seat {
-  pub(super) fn new(road: Option<ClassifierConfig>) -> Self {
+  pub(super) fn new(road: Option<ClassifierConfig>, pool: PgPool) -> Self {
     let road = road.and_then(|road| {
       let http = classifier::client(PATIENCE).map_err(|why| eprintln!("bmo-brain: no ask is read: {why}"));
       Some((road, http.ok()?))
@@ -72,7 +79,7 @@ impl Seat {
     Self {
       road,
       state: Mutex::default(),
-      pace: Arc::default(),
+      pace: Arc::new(Pace::new(pool)),
     }
   }
 
@@ -87,7 +94,19 @@ impl Seat {
       agent,
       choice: state.choice + 1,
       rest: None,
+      spent_told: None,
     };
+  }
+
+  /// Whether a reading given up for the hour's asks is told: one an hour.
+  pub(super) fn tells_spent(&self) -> bool {
+    let mut state = self.state();
+    let now = Instant::now();
+    let tells = state.spent_told.is_none_or(|told| now - told >= SPENT_TOLD);
+    if tells {
+      state.spent_told = Some(now);
+    }
+    tells
   }
 
   pub(super) fn resting(&self) -> bool {
@@ -115,8 +134,9 @@ impl Seat {
       choice: state.choice,
       look,
     };
-    let model = Model::new(http.clone(), road.clone(), state.agent(), self.pace.clone(), most, PATIENCE);
-    Some((leave, model.unwaiting()))
+    let (pace, purpose) = (self.pace.clone(), Purpose::Reading);
+    let model = Model::new(http.clone(), road.clone(), state.agent(), pace, purpose, most, PATIENCE);
+    Some((leave, model))
   }
 
   /// The ask was refused. The first refusal begins the pause; only the refusal of the latest look doubles it.
@@ -181,9 +201,14 @@ impl Store {
     self.seat.road.is_some() && self.seat.state().on
   }
 
-  /// The model the seat's agent is asked as, each ask waited for at most `patience` and one past the hour's asks
-  /// waiting for room; none where nothing is reviewed.
-  pub(crate) fn reviewing(&self, patience: Duration) -> Result<Option<Model>, String> {
+  /// How many asks of the reviewer's agent stand in line for the one out.
+  pub fn asks_waiting(&self) -> usize {
+    self.seat.pace.waiting()
+  }
+
+  /// The model the seat's agent is asked as for work behind a conversation, each ask waited for at most
+  /// `patience`; none where nothing is reviewed.
+  pub(crate) fn reviewing(&self, patience: Duration, purpose: Purpose) -> Result<Option<Model>, String> {
     let Some((road, _)) = &self.seat.road else {
       return Ok(None);
     };
@@ -196,7 +221,7 @@ impl Store {
     };
     let (pace, most) = (self.seat.pace.clone(), self.rules.asks_an_hour);
     let http = classifier::client(patience)?;
-    Ok(Some(Model::new(http, road.clone(), &agent, pace, most, patience)))
+    Ok(Some(Model::new(http, road.clone(), &agent, pace, purpose, most, patience)))
   }
 
   /// The seat read in, made first where none stands: on where the configuration names a `[classifier]` or the
@@ -213,12 +238,22 @@ impl Store {
     self.load_reviewer().await
   }
 
-  /// The seat read in; off where none was made.
+  /// The seat read in, off where none was made, and the last hour's asks.
   pub async fn load_reviewer(&self) -> Held<()> {
     let row: Option<(bool, Option<String>)> =
       sqlx::query_as("SELECT on_, agent FROM reviewer").fetch_optional(&self.pool).await?;
     let (on, agent) = row.unwrap_or_default();
     self.seat.choose(on, agent);
+    let at = now();
+    let sent: Vec<(i64, String)> =
+      sqlx::query_as("SELECT at, purpose FROM review_asks WHERE sent AND at > $1 ORDER BY at")
+        .bind(at.saturating_sub(HOUR_MS))
+        .fetch_all(&self.pool)
+        .await?;
+    self.seat.pace.counted(sent.into_iter().map(|(sent_at, purpose)| {
+      let age = Duration::from_millis(u64::try_from(at.saturating_sub(sent_at)).unwrap_or(0));
+      (age, Purpose::named(&purpose))
+    }));
     Ok(())
   }
 

@@ -195,6 +195,9 @@ async fn serve(config: &Config) -> Result<(), String> {
   let held = store.hold_brains().await.map_err(|why| format!("the brains: {why}"))?;
   println!("bmo-brain: {held} brains read in");
   let embedder = bmo_brain::store::vectors::stand(store.clone());
+  if let Err(why) = bmo_brain::tending::resume(&store).await {
+    eprintln!("bmo-brain: the unfinished tendings are not gone on with: {why}");
+  }
   let listener = tokio::net::TcpListener::bind(&config.listen)
     .await
     .map_err(|why| format!("{}: {why}", config.listen))?;

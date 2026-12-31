@@ -7,7 +7,10 @@ use bmo_brain_client::{
   SubjectKey,
 };
 
-use crate::support::{Chat, Reranking, Served, brain_of, later, refused, subject, until};
+use bmo_brain::store::now;
+
+use crate::support::{Chat, Reranking, Served, brain_for, brain_of, later, refused, subject, until};
+use crate::tending::ended;
 use crate::vectors::Gateway;
 
 /// Rules under which answers hand no found row, so a row printed is one a reading picked.
@@ -546,6 +549,99 @@ async fn an_ask_past_the_hour_s_is_not_sent_until_the_hour_has_room() {
   later(60 * 60).await;
   recalled(&served.client, brain, &turn("d", "old car")).await;
   until(|| chat.asked() == 3).await;
+}
+
+/// A brain of this agent holding two rows a tending finds close.
+async fn tendable(served: &Served, agent: &str) -> i64 {
+  let brain = brain_for(&served.client, agent).await;
+  added(served, brain, "fact", "The car is in the shed.").await;
+  added(served, brain, "fact", "The car is in the shed now.").await;
+  brain
+}
+
+/// The purpose of each ask of the reviewer and whether it was sent, in the order kept.
+async fn kept_asks(served: &Served) -> Vec<(String, bool)> {
+  sqlx::query_as("SELECT purpose, sent FROM review_asks ORDER BY ctid")
+    .fetch_all(&served.store.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_tending_waiting_for_the_hour_leaves_readings_their_half_and_ends_after_it() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let rules = Rules {
+    asks_an_hour: 2,
+    ..rules(10)
+  };
+  let served = Served::reading(gateway.config("stand-in"), chat.config(), rules).await;
+  let brain = tendable(&served, "agent-a").await;
+
+  served.client.tend(brain).await.unwrap();
+  until(|| chat.asked() == 1).await;
+  for (at, words) in (1..).zip(["one car", "two cars"]) {
+    recalled(&served.client, brain, &turn(words, words)).await;
+    readings_ended(&served, at).await;
+  }
+  assert_eq!((chat.asked(), readings(&served)), (2, (1, 1)));
+  let asks = kept_asks(&served).await;
+  let of = |purpose: &str, sent| asks.iter().filter(|one| **one == (purpose.to_owned(), sent)).count();
+  assert_eq!((of("tending", true), of("reading", true), of("reading", false)), (1, 1, 1));
+  assert!(served.client.tending(brain).await.unwrap().running);
+
+  later(60 * 60).await;
+  let tending = ended(&served.client, brain).await;
+  assert_eq!((tending.error, chat.asked()), (None, 3));
+}
+
+#[tokio::test]
+async fn a_reading_goes_next_past_the_tendings_in_line() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let served = served(&gateway, &chat, 10).await;
+  let mut brains = Vec::new();
+  for agent in ["agent-a", "agent-b", "agent-c"] {
+    brains.push(tendable(&served, agent).await);
+  }
+
+  chat.hold();
+  served.client.tend(brains[0]).await.unwrap();
+  until(|| chat.asked() == 1).await;
+  served.client.tend(brains[1]).await.unwrap();
+  served.client.tend(brains[2]).await.unwrap();
+  until(|| served.store.asks_waiting() == 2).await;
+  recalled(&served.client, brains[0], &turn("a", "one car")).await;
+  until(|| served.store.asks_waiting() == 3).await;
+  chat.release();
+  until(|| chat.asked() >= 2).await;
+
+  let next: Vec<String> =
+    kept_asks(&served).await.into_iter().take(2).map(|(purpose, _)| purpose).collect();
+  assert_eq!(next, ["tending", "reading"]);
+}
+
+#[tokio::test]
+async fn the_asks_of_the_hour_before_a_start_still_count() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["shed"]).await);
+  let rules = Rules {
+    asks_an_hour: 2,
+    ..rules(10)
+  };
+  let served = Served::reading(gateway.config("stand-in"), chat.config(), rules).await;
+  let brain = brain_of(&served.client).await;
+  added(&served, brain, "fact", "The car is in the shed.").await;
+  for ago in [60_000, 60_000] {
+    sqlx::query("INSERT INTO review_asks (at, purpose, sent) VALUES ($1, 'reading', true)")
+      .bind(now() - ago)
+      .execute(&served.store.pool)
+      .await
+      .unwrap();
+  }
+
+  served.store.load_reviewer().await.unwrap();
+  recalled(&served.client, brain, &turn("a", "one car")).await;
+  readings_ended(&served, 1).await;
+
+  assert_eq!((chat.asked(), readings(&served)), (0, (0, 1)));
 }
 
 #[tokio::test]

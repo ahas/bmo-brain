@@ -4391,6 +4391,14 @@
       "RecallReport": {
         "description": "What the recalls kept in a span came to, times in milliseconds; a median is null where none was kept.",
         "properties": {
+          "asks": {
+            "default": [],
+            "description": "The asks of the reviewer's agent in the span, for each purpose that had any.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewAsks"
+            },
+            "type": "array"
+          },
           "choosingMedianMs": {
             "format": "int64",
             "type": [
@@ -4511,7 +4519,8 @@
           "rankedSome",
           "rankedNone",
           "readsWaiting",
-          "slowest"
+          "slowest",
+          "asks"
         ],
         "type": "object"
       },
@@ -4731,6 +4740,31 @@
         },
         "required": [
           "actorName"
+        ],
+        "type": "object"
+      },
+      "ReviewAsks": {
+        "description": "The asks of the reviewer's agent for one purpose.",
+        "properties": {
+          "purpose": {
+            "description": "`reading`, a turn's rows read; `tending`, a brain tended; `base`, memories judged for the base.",
+            "type": "string"
+          },
+          "sent": {
+            "description": "Those sent.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unsent": {
+            "description": "Those not sent because the hour's asks were spent.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purpose",
+          "sent",
+          "unsent"
         ],
         "type": "object"
       },

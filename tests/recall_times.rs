@@ -116,6 +116,21 @@ async fn the_report_reads_the_median_and_the_count_past_the_time_of_the_span_ask
     .await
     .unwrap();
   }
+  for (at, purpose, sent) in [
+    (1_000, "reading", true),
+    (1_001, "reading", true),
+    (1_002, "reading", false),
+    (1_003, "tending", true),
+    (10, "base", true),
+  ] {
+    sqlx::query("INSERT INTO review_asks (at, purpose, sent) VALUES ($1, $2, $3)")
+      .bind(i64::from(at))
+      .bind(purpose)
+      .bind(sent)
+      .execute(&served.store.pool)
+      .await
+      .unwrap();
+  }
   let span = RecallReportQuery {
     since: Some(1_000),
     until: Some(2_000),
@@ -133,4 +148,7 @@ async fn the_report_reads_the_median_and_the_count_past_the_time_of_the_span_ask
     report.slowest.iter().map(|kept| kept.total_ms).collect::<Vec<_>>(),
     [1_500, 400, 300, 200, 100]
   );
+  let asks: Vec<(&str, i64, i64)> =
+    report.asks.iter().map(|one| (one.purpose.as_str(), one.sent, one.unsent)).collect();
+  assert_eq!(asks, [("reading", 2, 1), ("tending", 1, 0)]);
 }

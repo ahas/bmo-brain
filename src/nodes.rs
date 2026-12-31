@@ -16,7 +16,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::classifier::{AT_ONCE, Model, numbers_schema};
+use crate::classifier::{AT_ONCE, Model, Purpose, numbers_schema};
 use crate::store::Store;
 use crate::store::moves::{Movable, Proposal, ProposedNode, ProposedRow, ProposedSame};
 
@@ -219,7 +219,7 @@ pub(crate) async fn ties_for(
 ) -> Result<(Proposal, Vec<String>), String> {
   let mut proposer = Proposer {
     store,
-    model: store.reviewing(PATIENCE)?.ok_or("the review is off")?,
+    model: store.reviewing(PATIENCE, Purpose::Tending)?.ok_or("the review is off")?,
     journal: Journal::default(),
     came: Came::default(),
   };
@@ -963,7 +963,7 @@ pub struct Run {
 pub async fn propose(store: &Store, run: &Run, out: &Path) -> Result<Came, String> {
   let mut proposer = Proposer {
     store,
-    model: store.reviewing(PATIENCE)?.ok_or("the review is off")?,
+    model: store.reviewing(PATIENCE, Purpose::Tending)?.ok_or("the review is off")?,
     journal: Journal::open(out)?,
     came: Came::default(),
   };

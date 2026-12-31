@@ -155,6 +155,7 @@ impl Store {
 
   /// The store over a pool already made, reading by the default rules.
   pub fn over(pool: PgPool) -> Self {
+    let seat = std::sync::Arc::new(reviewer::Seat::new(None, pool.clone()));
     Self {
       pool,
       rules: Rules::default(),
@@ -163,7 +164,7 @@ impl Store {
       reading: std::sync::Arc::default(),
       recalls: std::sync::Arc::default(),
       readings: std::sync::Arc::default(),
-      seat: std::sync::Arc::default(),
+      seat,
       experience: std::sync::Arc::default(),
       gathering: false,
       measuring: false,
@@ -189,7 +190,7 @@ impl Store {
   /// The same store asking the reviewer's agent through this gateway, or asking nothing where none is; the seat
   /// stands off until it is read in or chosen.
   pub fn classifying(mut self, config: Option<ClassifierConfig>) -> Self {
-    self.seat = std::sync::Arc::new(reviewer::Seat::new(config));
+    self.seat = std::sync::Arc::new(reviewer::Seat::new(config, self.pool.clone()));
     self
   }
 

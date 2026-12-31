@@ -2913,6 +2913,11 @@ export interface components {
         RecallPart: "core" | "searched";
         /** @description What the recalls kept in a span came to, times in milliseconds; a median is null where none was kept. */
         RecallReport: {
+            /**
+             * @description The asks of the reviewer's agent in the span, for each purpose that had any.
+             * @default []
+             */
+            asks: components["schemas"]["ReviewAsks"][];
             /** Format: int64 */
             choosingMedianMs: number | null;
             /**
@@ -3040,6 +3045,21 @@ export interface components {
             standing?: components["schemas"]["Standing"] | null;
             /** @description The closed row's text where none is given. */
             text?: string | null;
+        };
+        /** @description The asks of the reviewer's agent for one purpose. */
+        ReviewAsks: {
+            /** @description `reading`, a turn's rows read; `tending`, a brain tended; `base`, memories judged for the base. */
+            purpose: string;
+            /**
+             * Format: int64
+             * @description Those sent.
+             */
+            sent: number;
+            /**
+             * Format: int64
+             * @description Those not sent because the hour's asks were spent.
+             */
+            unsent: number;
         };
         /** @description The reviewer's seat and how it stands. */
         Reviewer: {

@@ -584,7 +584,12 @@ impl Store {
             self.seat.refused(leave, &code, &why);
             break;
           }
-          Err(AskFault::Spent) => break,
+          Err(spent @ AskFault::Spent) => {
+            if self.seat.tells_spent() {
+              failure = Some(spent.to_string());
+            }
+            break;
+          }
           Err(AskFault::Failed(why)) => failure = Some(why),
           Err(AskFault::Unread(why)) => {
             // The agent answered, if with nothing of use.

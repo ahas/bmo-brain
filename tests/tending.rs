@@ -5,8 +5,8 @@
 use std::sync::atomic::Ordering;
 
 use bmo_brain_client::{
-  BrainClient, DuplicatesQuery, NewMemory, NewNode, NodeLinking, RecallAsk, Relation, Rules, SubjectKey,
-  Tending, TendingCounts, TendingLeft,
+  BrainClient, DuplicatesQuery, NewMemory, NewNode, NodeLinking, RecallAsk, Relation, ReviewerChoice,
+  Rules, SubjectKey, Tending, TendingCounts, TendingLeft,
 };
 
 use crate::support::{Chat, Served, brain_of, refused, subject, until};
@@ -33,6 +33,11 @@ async fn added(client: &BrainClient, brain: i64, kind: &str, text: &str, about: 
 
 pub(crate) async fn tended(client: &BrainClient, brain: i64) -> Tending {
   client.tend(brain).await.unwrap();
+  ended(client, brain).await
+}
+
+/// The brain's run once none is going.
+pub(crate) async fn ended(client: &BrainClient, brain: i64) -> Tending {
   let from = std::time::Instant::now();
   loop {
     let tending = client.tending(brain).await.unwrap();
@@ -155,6 +160,60 @@ async fn a_run_cut_off_is_gone_on_with() {
     .await
     .unwrap();
   assert_eq!(runs, 1);
+}
+
+#[tokio::test]
+async fn a_run_left_unfinished_is_gone_on_with_as_the_service_starts() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&[]).await);
+  let served = served(&gateway, &chat, Rules::default()).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  added(client, brain, "fact", "Car, automobile, vehicle: in the shed.", vec![]).await;
+  sqlx::query("INSERT INTO tendings (brain_id, started_at, counts) VALUES ($1, 1, '{\"tied\": 5}')")
+    .bind(brain)
+    .execute(&served.store.pool)
+    .await
+    .unwrap();
+
+  bmo_brain::tending::resume(&served.store).await.unwrap();
+
+  let tending = ended(client, brain).await;
+  assert_eq!((tending.started_at, tending.counts.tied), (Some(1), 6));
+}
+
+#[tokio::test]
+async fn a_run_left_unfinished_with_the_review_off_ends_asking_and_checking_nothing() {
+  let (gateway, chat) = (Gateway::new().await, Chat::needing(&["voucher"]).await);
+  let rules = Rules {
+    recall_floor: -1_000.0,
+    ..Rules::default()
+  };
+  let served = served(&gateway, &chat, rules).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  added(client, brain, "fact", "A car voucher, nowhere.", vec![]).await;
+  asked_and_read(&served, brain).await;
+  sqlx::query("INSERT INTO tendings (brain_id, started_at, through_ask) VALUES ($1, 1, 1000000)")
+    .bind(brain)
+    .execute(&served.store.pool)
+    .await
+    .unwrap();
+  let off = ReviewerChoice {
+    on: false,
+    agent: None,
+  };
+  client.set_reviewer(&off).await.unwrap();
+  let asked = chat.asked();
+
+  bmo_brain::tending::resume(&served.store).await.unwrap();
+
+  let tending = ended(client, brain).await;
+  assert_eq!((tending.counts.failed, chat.asked()), (0, asked), "{tending:?}");
+  let unchecked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM asks WHERE checked_at IS NULL")
+    .fetch_one(&served.store.pool)
+    .await
+    .unwrap();
+  assert_eq!(unchecked, 1);
 }
 
 #[tokio::test]
