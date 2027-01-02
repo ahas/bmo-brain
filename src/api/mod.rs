@@ -12,13 +12,14 @@ use std::sync::Arc;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, MatchedPath, Request, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use bmo_brain_client::{
   ErrorCode, Health, NodeRef, Prompts, PromptsQuery, RecallReport, RecallReportQuery, Role, WireError,
 };
+use bmo_chain::KEY_TAKEN;
 use serde::de::DeserializeOwned;
 use tokio::sync::watch;
 
@@ -81,7 +82,13 @@ pub struct ApiError {
   pub error: String,
   /// The nodes a `similar-node` refusal found.
   pub nodes: Vec<NodeRef>,
+  /// Whether the unit's key itself holds too little for the call, so the answer does not say the key was taken.
+  of_key: bool,
 }
+
+/// Left on an answer that refuses the key for what it holds.
+#[derive(Clone, Copy)]
+struct KeyRefused;
 
 impl ApiError {
   pub fn new(code: ErrorCode, error: impl Into<String>) -> Self {
@@ -89,6 +96,15 @@ impl ApiError {
       code,
       error: error.into(),
       nodes: vec![],
+      of_key: false,
+    }
+  }
+
+  /// A refusal of what the unit's key may do.
+  pub fn of_key(error: impl Into<String>) -> Self {
+    Self {
+      of_key: true,
+      ..Self::new(ErrorCode::Forbidden, error)
     }
   }
 }
@@ -121,7 +137,13 @@ impl IntoResponse for ApiError {
       error: self.error,
       nodes: self.nodes,
     };
-    (status, Json(body)).into_response()
+    let mut answer = (status, Json(body)).into_response();
+
+    if self.of_key {
+      answer.extensions_mut().insert(KeyRefused);
+    }
+
+    answer
   }
 }
 
@@ -216,8 +238,15 @@ async fn authorised(State(brain): State<Brain>, mut request: Request, next: Next
         .into_response();
     }
   };
+  let keyed = matches!(caller, Caller::Key(_));
   request.extensions_mut().insert(caller);
-  next.run(request).await
+  let mut answer = next.run(request).await;
+
+  if keyed && answer.extensions().get::<KeyRefused>().is_none() {
+    answer.headers_mut().insert(KEY_TAKEN, HeaderValue::from_static("1"));
+  }
+
+  answer
 }
 
 // The unit a key belongs to, where the account service says it holds what the route asks of it: a key it does not

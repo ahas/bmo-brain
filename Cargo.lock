@@ -326,6 +326,7 @@ name = "bmo-brain-client"
 version = "0.0.0"
 dependencies = [
  "bmo-app-transport",
+ "bmo-chain",
  "chrono",
  "regex",
  "reqwest",

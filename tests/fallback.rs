@@ -1,5 +1,6 @@
 //! The call that a brain still on a release without keys refuses (docs/boundary-api.md, 「Who may call」): the key
-//! first, and once more under the old token on a 401 or 403, never a third time.
+//! first, and once more under the old token on a 401 or a 403 that does not say the key was taken, never a third
+//! time.
 
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
@@ -139,6 +140,25 @@ async fn a_refusal_of_both_credentials_stands_after_two_tries() {
 
   assert!(matches!(failure, ClientFailure::Answered { status: 403, .. }), "{failure:?}");
   assert_eq!(bearers(&brain), [KEY, OLD]);
+  serving.abort();
+}
+
+#[tokio::test]
+async fn a_refusal_that_says_the_key_was_taken_is_not_retried() {
+  let seen = Arc::new(Mutex::new(0));
+  let counted = seen.clone();
+  let app = Router::new().fallback(any(move || {
+    *counted.lock().unwrap() += 1;
+    async { (StatusCode::FORBIDDEN, [("key-taken", "1")]) }
+  }));
+  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let base = format!("http://{}", listener.local_addr().unwrap());
+  let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+  let failure = client(&base, Some(OLD)).brains(&BrainsQuery::default()).await.unwrap_err();
+
+  assert!(matches!(failure, ClientFailure::Answered { status: 403, .. }), "{failure:?}");
+  assert_eq!(*seen.lock().unwrap(), 1);
   serving.abort();
 }
 

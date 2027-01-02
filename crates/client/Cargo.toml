@@ -9,6 +9,8 @@ autotests = false
 
 [dependencies]
 bmo-app-transport.workspace = true
+# The rule of a call made again under an old token, and the line that says which call was.
+bmo-chain.workspace = true
 # The pattern of what may follow a name in Hangul.
 regex.workspace = true
 # The dates and times of a schedule.

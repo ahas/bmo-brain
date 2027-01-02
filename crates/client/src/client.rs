@@ -1,9 +1,8 @@
 //! The client: one method for each route, behind the brain's token.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
+use bmo_chain::{KEY_TAKEN, OldTokenLines, call_shape, refuses_key};
 use reqwest::header::{AUTHORIZATION, HeaderValue};
-use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
+use reqwest::{Client, Method, RequestBuilder, Url};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -29,8 +28,8 @@ use crate::{
   TabledHolidays,
 };
 
-/// Whether the retry under the old token has been said once in this process.
-static RETRY_SAID: AtomicBool = AtomicBool::new(false);
+/// The lines telling which calls were made again under the old token, each told once a process.
+static OLD_TOKEN_LINES: OldTokenLines = OldTokenLines::new();
 
 /// What a call came to short of the route's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +96,8 @@ impl BrainClient {
     })
   }
 
-  /// The same brain called once more under `token` where it refuses the first with 401 or 403: the old token a
+  /// The same brain called once more under `token` where it refuses the key (401, or a 403 that does not say the key
+  /// was taken): the old token a
   /// release that takes no key knows. Nothing is retried a second time, and where none is named a refusal stands.
   pub fn with_fallback(mut self, token: Option<String>) -> Self {
     self.fallback = token.filter(|token| !token.is_empty());
@@ -130,8 +130,8 @@ impl BrainClient {
     serde_json::from_slice(&bytes).map_err(|why| ClientFailure::Unreadable(why.to_string()))
   }
 
-  /// The request sent under the token; where the brain refuses it with 401 or 403 and an old token is named, the
-  /// same request once more under that one, whose answer then stands.
+  /// The request sent under the token; where the brain refuses the key and an old token is named, the same request
+  /// once more under that one, whose answer then stands.
   async fn sent(&self, request: RequestBuilder) -> Answer<reqwest::Response> {
     let unreached = |why: reqwest::Error| ClientFailure::Unreachable(why.to_string());
     let first = request.build().map_err(unreached)?;
@@ -143,12 +143,14 @@ impl BrainClient {
       again.headers_mut().insert(AUTHORIZATION, bearer);
       Some(again)
     });
+    let call = call_shape(first.method().as_str(), first.url().path());
     let mut answer = self.http.execute(first).await.map_err(unreached)?;
+    let refused = answer.status().as_u16();
     if let Some(again) = again
-      && matches!(answer.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+      && refuses_key(refused, answer.headers().contains_key(KEY_TAKEN))
     {
-      if !RETRY_SAID.swap(true, Ordering::Relaxed) {
-        eprintln!("the brain refused the key; the call is made once more under the old token");
+      if let Some(line) = OLD_TOKEN_LINES.line("the brain", &call, refused) {
+        eprintln!("{line}");
       }
       answer = self.http.execute(again).await.map_err(unreached)?;
     }

@@ -62,6 +62,33 @@ async fn a_key_that_holds_the_relation_reaches_what_it_asks_and_nothing_beside()
   assert!(asks.iter().all(|ask| ask.get("for").is_none()), "the brain names no person");
 }
 
+// Whether the answer to a call under `bearer` says the key was taken.
+async fn taken(served: &Served, method: reqwest::Method, path: &str, bearer: &str) -> bool {
+  let request = reqwest::Client::new()
+    .request(method, format!("{}{path}", served.base))
+    .bearer_auth(bearer);
+
+  request.send().await.unwrap().headers().contains_key("key-taken")
+}
+
+#[tokio::test]
+async fn an_answer_says_the_key_was_taken_unless_it_refuses_the_key() {
+  let account = Account::new().await;
+  account.knows(
+    "key-a",
+    "unit-a",
+    &["viewer brain/brain:*", "viewer brain/brain:999999", "editor brain/anchor:*"],
+  );
+  let served = Served::keyed(&account.address).await;
+  let (get, delete) = (reqwest::Method::GET, reqwest::Method::DELETE);
+
+  assert!(taken(&served, get.clone(), "/brains", "key-a").await);
+  assert!(taken(&served, get.clone(), "/brains/999999", "key-a").await, "a refusal past the door");
+  assert!(!taken(&served, get.clone(), "/health", "key-a").await, "the key holds nothing there");
+  assert!(!taken(&served, delete, "/anchors/unit-b/one", "key-a").await, "another unit's anchor");
+  assert!(!taken(&served, get, "/brains", TOKEN).await, "a token is no key");
+}
+
 #[tokio::test]
 async fn a_key_of_one_brain_reads_its_schedules_and_neither_previews_nor_tables_holidays() {
   let account = Account::new().await;

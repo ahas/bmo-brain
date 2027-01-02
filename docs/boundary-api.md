@@ -273,8 +273,8 @@ they say so and exit 0, so a deployment on a machine with no brain goes on; a fi
 read, or names no `BRAIN_ADDRESS` or no `BRAIN_TOKEN`, is refused naming what is missing and exits 1. A call
 nothing answers, as while the brain restarts, is made again for up to 60 seconds before it is said and exits 1;
 an answered one is not. Where a
-holder's own key is read from `env/identity`, that key goes first and a refusal of 401 or 403 sends the call once
-more under the file's token. A declaration no brain stands to hold
+holder's own key is read from `env/identity`, that key goes first and a refusal of the key (401, or a 403 carrying no
+`Key-Taken`) sends the call once more under the file's token. A declaration no brain stands to hold
 yet, which the brain answers 409, as on a machine just installed before its first agent's brain is made, is said
 and exits 0 too: the service declares it again at its next deployment. Any other refusal of the brain is said and
 exits 1. A service's deployment calls it from the brain's deploy tree, `~/.local/share/bmo-brain/deploy/bin/`,
@@ -667,6 +667,9 @@ layer's own bundle build.
   `/room-moves`, `brain/person:*` for `/person-joins`, `brain/holiday:*` for `/holidays`, `brain/signal:*` for `/signals`, `brain/anchor:*` for `/anchors`, `brain/declaration:*` for `/declarations` and `/holders`,
   `brain/stream:events` for `/events`, `brain/console:bundle` for the console bundle's files and `brain/health:root`
   for `/health`.
+- **A key taken is said.** The answer to a call let in under a key carries `Key-Taken: 1`, unless it refuses the key
+  for what the unit may do (another unit's set or anchors), so a caller reads a 403 carrying it as no refusal of the
+  key.
 - **The console alone lifts a memory's fix:** `DELETE /brains/{brainId}/memories/{memoryId}/fixed` asks a key
   `viewer` on `brain/console:bundle`, which the console's own key holds, and is 403 `forbidden` to every other
   key and to the service's token (「Memories」).
@@ -766,7 +769,7 @@ host's call protocol states.
 - **It calls under the agency unit's key.** A session of the tool host is a process of agency, so the tool presents
   the key in `env/identity/agency.token` of that data root as the bearer, which the `service:agency` relation on
   `brain/brain:*` admits; where the file stands not, it presents the token above. Where the brain refuses the key
-  with 401 or 403 and a token is named, the call goes once more under that token, whose answer stands; no call is
+  (401, or a 403 carrying no `Key-Taken`) and a token is named, the call goes once more under that token, whose answer stands; no call is
   made a third time.
 - **It finds the agent's brain** by `BMO_BRAIN_AGENT` in the record's variables, the chat agent a run works for
   where its record names one, else the run's agent, `BMO_RUN_AGENT`, else the record's holder: the one brain of

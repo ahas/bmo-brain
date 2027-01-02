@@ -121,10 +121,9 @@ async fn person_join(
 // A unit that calls under a key stands for its own set alone: the holder it declares or withdraws is its own name.
 fn holds_own(caller: &Caller, holder: &str) -> Answer<()> {
   match caller {
-    Caller::Key(unit) if unit != holder => Err(ApiError::new(
-      ErrorCode::Forbidden,
-      "A key declares and withdraws the holder of its own unit alone.",
-    )),
+    Caller::Key(unit) if unit != holder => {
+      Err(ApiError::of_key("A key declares and withdraws the holder of its own unit alone."))
+    }
     _ => Ok(()),
   }
 }

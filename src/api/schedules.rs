@@ -7,7 +7,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{get, post, put};
 use bmo_brain_client::{
-  Anchor, AnchorBody, AnchorRemoved, Cursor, ErrorCode, HolidayYear, Occurrence, Page, ScheduleChange,
+  Anchor, AnchorBody, AnchorRemoved, Cursor, HolidayYear, Occurrence, Page, ScheduleChange,
   SchedulePreview, ScheduleReading, ScheduleStatus, ScheduledMemory, SignalTaken, TabledHolidays,
 };
 
@@ -58,10 +58,9 @@ async fn signal(State(brain): State<Brain>, Body(body): Body<Occurrence>) -> Ans
 // A unit that calls under a key writes the anchors under its own name alone.
 fn writes_own(caller: &Caller, unit: &str) -> Answer<()> {
   match caller {
-    Caller::Key(own) if own != unit => Err(ApiError::new(
-      ErrorCode::Forbidden,
-      "A key writes and removes the anchors of its own unit alone.",
-    )),
+    Caller::Key(own) if own != unit => {
+      Err(ApiError::of_key("A key writes and removes the anchors of its own unit alone."))
+    }
     _ => Ok(()),
   }
 }
