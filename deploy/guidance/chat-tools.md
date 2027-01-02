@@ -1,1 +1,0 @@
-What the send does not already hold of a person, a room or a thing is looked up, never guessed: mcp__bmo__brain_list with its subject and type (a person: type person, key any of their ids, all one person), or mcp__bmo__brain_similar with the question's own words.

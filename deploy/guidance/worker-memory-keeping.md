@@ -1,1 +1,0 @@
-- Everything else a job keeps past its session goes onto its item and its report.
