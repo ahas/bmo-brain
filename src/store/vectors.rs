@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
-use super::{Held, Store, now};
+use super::{Fault, Held, Store, now};
 use crate::gateway;
 
 /// How long the embedder waits before it asks the gateway again after an answer that gave no vectors, where the
@@ -663,52 +663,93 @@ impl Store {
         }
         return Ok(embedded);
       }
-      let texts: Vec<String> = lacking.iter().map(|(_, _, text)| text.clone()).collect();
-      // A text refused even at the fewest tokens is recorded as one the model does not embed.
-      let vectors = self.vectors.embed_each(&texts, None).await.inspect_err(|why| {
-        self.vectors.failed(why.said());
-      })?;
-      self.vectors.answered();
-      let at = now();
-      for ((memory_id, brain_id, _), vector) in lacking.iter().zip(&vectors) {
-        let Some(vector) = vector else {
-          sqlx::query(
-            "INSERT INTO memory_vector_rejections (memory_id, model, rejected_at) VALUES ($1, $2, $3) \
-             ON CONFLICT (memory_id, model) DO NOTHING",
-          )
-          .bind(memory_id)
-          .bind(&config.model)
-          .bind(at)
-          .execute(&self.pool)
-          .await
-          .map_err(|why| EmbedFailure::Failed(why.to_string()))?;
-          continue;
-        };
+      embedded += self.keep_vectors(&config, &lacking, None).await?;
+      self.vectors.embedded.send_modify(|count| *count = count.wrapping_add(1));
+    }
+  }
+
+  /// These rows, each an id, its brain and its text, embedded and kept; how many were.
+  async fn keep_vectors(
+    &self,
+    config: &EmbeddingConfig,
+    lacking: &[(i64, i64, String)],
+    patience: Option<Duration>,
+  ) -> Result<i64, EmbedFailure> {
+    let mut embedded = 0;
+    let texts: Vec<String> = lacking.iter().map(|(_, _, text)| text.clone()).collect();
+    // A text refused even at the fewest tokens is recorded as one the model does not embed.
+    let vectors = self.vectors.embed_each(&texts, patience).await.inspect_err(|why| {
+      self.vectors.failed(why.said());
+    })?;
+    self.vectors.answered();
+    let at = now();
+    for ((memory_id, brain_id, _), vector) in lacking.iter().zip(&vectors) {
+      let Some(vector) = vector else {
         sqlx::query(
-          "INSERT INTO memory_vectors (memory_id, model, dims, vector, embedded_at) VALUES ($1, $2, $3, $4, $5) \
-           ON CONFLICT (memory_id, model) DO UPDATE SET dims = $3, vector = $4, embedded_at = $5",
+          "INSERT INTO memory_vector_rejections (memory_id, model, rejected_at) VALUES ($1, $2, $3) \
+           ON CONFLICT (memory_id, model) DO NOTHING",
         )
         .bind(memory_id)
         .bind(&config.model)
-        .bind(i32::try_from(vector.len()).unwrap_or(i32::MAX))
-        .bind(vector)
         .bind(at)
         .execute(&self.pool)
         .await
         .map_err(|why| EmbedFailure::Failed(why.to_string()))?;
-        if let Some(unit) = unit(vector) {
-          let mut index = self.vectors.index.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-          index.insert(
-            *memory_id,
-            Entry {
-              brain_id: *brain_id,
-              unit,
-            },
-          );
-        }
-        embedded += 1;
+        continue;
+      };
+      sqlx::query(
+        "INSERT INTO memory_vectors (memory_id, model, dims, vector, embedded_at) VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (memory_id, model) DO UPDATE SET dims = $3, vector = $4, embedded_at = $5",
+      )
+      .bind(memory_id)
+      .bind(&config.model)
+      .bind(i32::try_from(vector.len()).unwrap_or(i32::MAX))
+      .bind(vector)
+      .bind(at)
+      .execute(&self.pool)
+      .await
+      .map_err(|why| EmbedFailure::Failed(why.to_string()))?;
+      if let Some(unit) = unit(vector) {
+        let mut index = self.vectors.index.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        index.insert(
+          *memory_id,
+          Entry {
+            brain_id: *brain_id,
+            unit,
+          },
+        );
       }
-      self.vectors.embedded.send_modify(|count| *count = count.wrapping_add(1));
+      embedded += 1;
+    }
+    Ok(embedded)
+  }
+
+  /// The vector of one row made now, where the embedder has not reached it, waited for as long as an ask's
+  /// words are; an error where a model is named and the row gets none.
+  pub(super) async fn embed_written(&self, memory_id: i64) -> Held<()> {
+    let Some(config) = &self.vectors.config else {
+      return Ok(());
+    };
+    if !self.units_of(&[memory_id]).is_empty() {
+      return Ok(());
+    }
+    let none = |why: &str| Fault::Failed(format!("the row got no vector: {why}"));
+    if self.vectors.unknown_model().is_some() {
+      return Err(none("the gateway does not know the embedding model"));
+    }
+    let lacking: Vec<(i64, i64, String)> =
+      sqlx::query_as("SELECT id, brain_id, text FROM memories WHERE id = $1")
+        .bind(memory_id)
+        .fetch_all(&self.pool)
+        .await?;
+    let patience = Duration::from_millis(config.query_timeout_ms);
+    let kept = self.keep_vectors(config, &lacking, Some(patience)).await;
+    match kept.map_err(|why| none(why.said()))? {
+      0 => Err(none("the embedding model does not embed it")),
+      _ => {
+        self.vectors.embedded.send_modify(|count| *count = count.wrapping_add(1));
+        Ok(())
+      }
     }
   }
 

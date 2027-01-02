@@ -498,11 +498,16 @@ impl Store {
       });
     learned.written = Some(memory);
     if let Some(probe) = &body.probe {
-      learned.probe = Some(self.probe(brain_id, probe, written).await.unwrap_or_else(|why| {
+      let probed = match &learned.written {
+        Some(row) => self.probe(brain_id, probe, row).await,
+        None => Err(Fault::Failed("the row written is gone".to_owned())),
+      };
+      learned.probe = Some(probed.unwrap_or_else(|why| {
         eprintln!("bmo-brain: the probe of memory {written} failed: {why}");
         Probed {
           found: false,
           rank: None,
+          fades: false,
           error: Some(why.to_string()),
         }
       }));

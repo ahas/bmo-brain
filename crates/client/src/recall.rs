@@ -314,6 +314,13 @@ pub struct Rules {
   pub recall_floor: f64,
   /// Of such an ask: the most rows of the searched part.
   pub recall_rows: i64,
+  /// Of a message's ask with a vector: the score a row of the owner's own word has at least to take a place of
+  /// `recall_rows` the floor or the cap left free.
+  #[serde(skip_serializing)]
+  pub owner_floor: f64,
+  /// The most such rows one ask adds; none where it is 0.
+  #[serde(skip_serializing)]
+  pub owner_rows: i64,
   /// The score's weights where the reranker scored the rows.
   pub score_reranked: ScoreWeights,
   /// The score's weights where it did not.
@@ -470,6 +477,8 @@ impl Default for Rules {
       score_candidates: 100,
       recall_floor: -2.0,
       recall_rows: 10,
+      owner_floor: -2.5,
+      owner_rows: 1,
       score_reranked: ScoreWeights {
         constant: -2.593,
         cosine: 2.802,
@@ -706,6 +715,10 @@ pub struct Probed {
   pub found: bool,
   /// Its place among the rows the probe's recall chose, from one; null where not found.
   pub rank: Option<i64>,
+  /// Whether the row is found by a score near the floor or under it, so that it drops out as it ages; absent
+  /// where not.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub fades: bool,
   /// Why the probe could not be asked, the row standing as written; absent where it was.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,

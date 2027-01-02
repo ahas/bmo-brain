@@ -5,12 +5,14 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use bmo_brain_client::{Explained, Fold, Memory, Moment, Only, Probed, Recall, RecallAsk, RecallHealth};
+use bmo_brain_client::{
+  Explained, Fold, Memory, Moment, Only, Probed, Recall, RecallAsk, RecallHealth, SubjectKey,
+};
 use sqlx::{PgConnection, Postgres, Transaction};
 use tokio::task::{JoinError, JoinSet};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
-use super::block::{Block, Bound, Cut, compose};
+use super::block::{Block, Bound, Cut, compose, units};
 use super::brains::{brain_of, given};
 use super::cues::{Cues, Situation};
 use super::experience::Recollection;
@@ -106,6 +108,63 @@ fn joined<T>(done: Option<Result<Held<T>, JoinError>>) -> Held<T> {
   }
 }
 
+/// The block packed without the added rows, which then take what room is left, whole or not at all: they move
+/// no other row and are never left over for a later ask.
+fn pack_keeping_last(
+  block: &mut Block,
+  bound: &Bound<'_>,
+  parts: &[&[Weighed]; 5],
+  added: &BTreeSet<i64>,
+) -> Cut {
+  let mut last = Vec::new();
+  for at in (0..block.chosen.len()).rev() {
+    if added.contains(&block.chosen[at].memory_id) {
+      last.push((block.lines.remove(at), block.chosen.remove(at)));
+    }
+  }
+  let cut = block.pack(bound, parts);
+  let max = bound.max.saturating_sub(bound.spare);
+  let mut used = units(&block.lines.join("\n"));
+  for (line, choice) in last.into_iter().rev().filter(|(_, choice)| !choice.marked) {
+    let with = used + usize::from(!block.lines.is_empty()) + units(&line);
+    if with <= max {
+      used = with;
+      block.spent += choice.token_count;
+      block.lines.push(line);
+      block.chosen.push(choice);
+    }
+  }
+  cut
+}
+
+/// What a probe asks: a message of these words from the persons and in the room the row is about, its item and
+/// repository named only where the words hold their keys.
+fn probe_ask(words: &str, row: &Memory) -> RecallAsk {
+  let said: BTreeSet<&str> =
+    words.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_')).collect();
+  let about = |kinds: &'static [&str]| {
+    row
+      .subjects
+      .iter()
+      .filter(|subject| kinds.contains(&subject.kind.as_str()))
+      .map(|subject| SubjectKey {
+        kind: subject.kind.clone(),
+        key: subject.key.clone(),
+      })
+  };
+  RecallAsk {
+    words: words.to_owned(),
+    record: Some(false),
+    moment: Some(Moment::Message),
+    speakers: about(&["person"]).collect(),
+    room: about(&["room"]).next(),
+    subjects: about(&["item", "repository"])
+      .filter(|subject| said.contains(subject.key.as_str()))
+      .collect(),
+    ..RecallAsk::default()
+  }
+}
+
 /// A task's answer, waited for until `by` where that is given; past it the task runs on by itself.
 async fn within<T: 'static>(by: Option<Instant>, set: &mut JoinSet<T>) -> Option<Result<T, JoinError>> {
   let Some(by) = by else {
@@ -197,6 +256,8 @@ struct Search {
   pieces: Vec<Vec<f32>>,
   /// What the past asks like the turn needed and had no need of.
   recollection: Recollection,
+  /// The rows of the owner's added under the floor.
+  added: BTreeSet<i64>,
 }
 
 /// The rows chosen for a turn: the block, the rows offered to it part by part, and those appended past it.
@@ -364,8 +425,7 @@ impl Store {
     matched: &Matched,
   ) -> Held<Vec<Memory>> {
     let mut found: Vec<Memory> = Vec::new();
-    // A probe's row is looked for in the search alone.
-    if turn.purpose.reader().is_some() || turn.purpose == Purpose::Probe {
+    if turn.purpose.reader().is_some() {
       return Ok(found);
     }
     let step = turn.purpose == Purpose::Step;
@@ -415,19 +475,22 @@ impl Store {
     self.recall_for(brain_id, ask, Purpose::Shared(reader)).await
   }
 
-  /// Whether a recall by these words alone brings up a row, by stems and subjects and no vector, the row just
-  /// written having none yet: nothing is ended, used or counted as an ask.
-  pub(crate) async fn probe(&self, brain_id: i64, words: &str, memory_id: i64) -> Held<Probed> {
-    let ask = RecallAsk {
-      words: words.to_owned(),
-      record: Some(false),
-      ..RecallAsk::default()
-    };
-    let recall = self.recall_for(brain_id, &ask, Purpose::Probe).await?;
-    let rank = recall.chosen.iter().position(|choice| choice.memory_id == memory_id);
+  /// Whether a message of these words, from the persons and in the room the row just written is about, brings
+  /// it up: its vector made first, the recall waited for within `recall_ms`, and nothing ended, used or counted
+  /// as an ask.
+  pub(crate) async fn probe(&self, brain_id: i64, words: &str, row: &Memory) -> Held<Probed> {
+    self.embed_written(row.id).await?;
+    let ask = probe_ask(words, row);
+    let recall = timeout(self.recall_time(), self.recall_for(brain_id, &ask, Purpose::Probe))
+      .await
+      .map_err(|_| Fault::Failed("the probe's recall was not answered within recall_ms".to_owned()))??;
+    let found = recall.chosen.iter().enumerate().find(|(_, choice)| choice.memory_id == row.id);
+    // As far over the floor as the owner's rows reach under it.
+    let near = 2.0 * self.rules.recall_floor - self.rules.owner_floor;
     Ok(Probed {
-      found: rank.is_some(),
-      rank: rank.map(|at| at as i64 + 1),
+      found: found.is_some(),
+      rank: found.map(|(at, _)| at as i64 + 1),
+      fades: found.is_some_and(|(_, choice)| choice.score < near),
       error: None,
     })
   }
@@ -674,10 +737,8 @@ impl Store {
       whole: JoinSet::new(),
       pieces: JoinSet::new(),
     };
-    if purpose != Purpose::Probe {
-      let (store, words) = (self.clone(), ask.words.clone());
-      embedding.whole.spawn(async move { store.query_vector(&words, Asking::Recall).await });
-    }
+    let (store, words) = (self.clone(), ask.words.clone());
+    embedding.whole.spawn(async move { store.query_vector(&words, Asking::Recall).await });
     let at = now();
     let mut tx = self.begin_recall().await?;
     brain_of(&mut tx, brain_id).await?;
@@ -685,8 +746,7 @@ impl Store {
     if let Some(reader) = reader {
       brain_of(&mut tx, reader).await?;
     }
-    if purpose != Purpose::Probe
-      && self.vectors.configured()
+    if self.vectors.configured()
       && (self.experience.holds(brain_id) || self.has_nodes(&mut tx, brain_id).await?)
     {
       let (store, words) = (self.clone(), ask.words.clone());
@@ -778,7 +838,9 @@ impl Store {
     progress.enter(Stage::Choosing);
     let mut scored = Vec::new();
     if let Some(query) = &found.query {
-      scored = self.by_score(query, &situation, &found.recollection, at, &mut found.standing);
+      let message = reader.is_none() && ask.moment == Some(Moment::Message);
+      let standing = &mut found.standing;
+      (scored, found.added) = self.by_score(query, &situation, &found.recollection, at, standing, message);
     }
     let mut question = self.question(&turn, &situation, &scored);
     // An explained ask waits for the reading and keeps nothing of it.
@@ -1049,8 +1111,12 @@ impl Store {
     let failed = |why: tokio::task::JoinError| Fault::Failed(why.to_string());
     let query = answered.transpose().map_err(failed)?.flatten();
     let pieces = pieces.transpose().map_err(failed)?.unwrap_or_default();
-    if purpose != Purpose::Probe && self.vectors.configured() && !ask.words.trim().is_empty() {
+    if self.vectors.configured() && !ask.words.trim().is_empty() {
       progress.meant(query.is_some());
+      // A probe answers by meaning or says why it could not, never by words alone.
+      if purpose == Purpose::Probe && query.is_none() {
+        return Err(Fault::Failed("the embedding model gave the probe's words no vector".to_owned()));
+      }
     }
     let turned = Turned {
       stems: &situation.stems,
@@ -1073,7 +1139,7 @@ impl Store {
     let mut core = self.instructions(&mut tx, turn, &matched).await?;
     core.retain(|memory| memory.held_by.is_some() || !owed.iter().any(|owed| owed.id == memory.id));
     let mut core_ids: BTreeSet<i64> = core.iter().map(|memory| memory.id).collect();
-    if purpose == Purpose::Probe || purpose == Purpose::Step && ask.room.is_some() {
+    if purpose == Purpose::Step && ask.room.is_some() {
       // A step naming a room follows an opening that handed these rows; a step naming none had no opening.
       let rows = self.standing_rows(&mut tx, brain_id, situation.room).await?;
       core_ids.extend(rows.into_iter().map(|row| row.id));
@@ -1082,12 +1148,9 @@ impl Store {
       let mut heads = self.sheet_heads(&mut tx, brain_id, situation).await?;
       heads.retain(|memory| !core_ids.contains(&memory.id));
       core_ids.extend(heads.iter().map(|memory| memory.id));
-      if purpose == Purpose::Turn {
+      if purpose != Purpose::Step {
         core.append(&mut heads);
       }
-    }
-    if purpose == Purpose::Probe {
-      core.clear();
     }
     core.retain(|memory| turn.takes(memory));
     standing.retain(|weighed| !core_ids.contains(&weighed.memory.id));
@@ -1201,6 +1264,7 @@ impl Store {
         query,
         pieces,
         recollection,
+        added: BTreeSet::new(),
       },
     ))
   }
@@ -1331,8 +1395,8 @@ impl Store {
   }
 
   /// The rows scored against the turn and ordered by it, those under the floor and past the most rows cut, or,
-  /// measuring, those a reading would not judge;
-  /// answers every one of them, cut or not, for the reading that follows.
+  /// measuring, those a reading would not judge. A message's ask adds the owner's rows where places are left.
+  /// Answers every row, cut or not, for the reading that follows, and the ids of those added.
   fn by_score(
     &self,
     query: &Query,
@@ -1340,7 +1404,8 @@ impl Store {
     past: &Recollection,
     at: i64,
     standing: &mut Vec<Weighed>,
-  ) -> Vec<Scored> {
+    message: bool,
+  ) -> (Vec<Scored>, BTreeSet<i64>) {
     self.scored(query, situation, past, at, standing);
     let scored = standing
       .iter()
@@ -1350,14 +1415,28 @@ impl Store {
         verified: weighed.verified,
       })
       .collect();
+    let mut added = BTreeSet::new();
     if self.measuring {
       let most = self.rules.read_rows_quiet.min(self.rules.read_rows_busy);
       reading_places(standing, most, |weighed| weighed.verified);
     } else {
-      standing.retain(|weighed| weighed.score.is_some_and(|score| score >= self.rules.recall_floor));
-      standing.truncate(usize::try_from(self.rules.recall_rows.max(0)).unwrap_or(0));
+      let most = usize::try_from(self.rules.recall_rows.max(0)).unwrap_or(0);
+      let floor = self.rules.recall_floor;
+      let over = standing
+        .partition_point(|weighed| weighed.score.is_some_and(|score| score >= floor))
+        .min(most);
+      let rest = standing.split_off(over);
+      if message {
+        let places = usize::try_from(self.rules.owner_rows).unwrap_or(0).min(most - over);
+        let owners = rest.into_iter().filter(|weighed| {
+          weighed.score.is_some_and(|score| score >= self.rules.owner_floor)
+            && weighed.memory.labels.get("source").is_some_and(|source| source == "owner")
+        });
+        standing.extend(owners.take(places));
+        added.extend(standing[over..].iter().map(|weighed| weighed.memory.id));
+      }
     }
-    scored
+    (scored, added)
   }
 
   /// The block chosen for the turn, a step's and a shared reading's cut to what the session was not handed
@@ -1496,6 +1575,11 @@ impl Store {
     // A replaced row's words were never held to the sharing condition.
     let replacing = if reader.is_some() { Vec::new() } else { replacing };
     let before = self.previous_values(conn, &replacing, turn.at).await?;
+    let added: BTreeSet<i64> = standing
+      .iter()
+      .map(|weighed| weighed.memory.id)
+      .filter(|id| search.added.contains(id))
+      .collect();
     let offered = [core, must, waiting, standing, over];
     let parts = offered.each_ref().map(Vec::as_slice);
     let mut block = compose(&self.rules, budget, parts, &marked, &before, ending);
@@ -1503,7 +1587,8 @@ impl Store {
     let cut = match turn.ask.max_chars {
       Some(max) => {
         let cosine = self.cosines(&offered, search.query.as_ref());
-        block.pack(&self.bound(turn.ask, max, turn.situation, &sent, &cosine), &parts)
+        let bound = self.bound(turn.ask, max, turn.situation, &sent, &cosine);
+        pack_keeping_last(&mut block, &bound, &parts, &added)
       }
       None => Cut::default(),
     };

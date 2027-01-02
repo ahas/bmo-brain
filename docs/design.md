@@ -301,9 +301,12 @@ the brain's tools. It writes in two moments.
   Names two persons share are answered for both.
 - **A learning is tried as it is written.** It may name its session, for which the row written is marked as
   handed out, and a `probe`, the words a later turn needing the row is expected to say. The brain recalls by
-  those words once the row stands, by stems and subjects and no vector, ending, using and counting nothing, and
-  answers whether the row came up and at what place. A probe that fails is answered as failed beside the row
-  written, never as a learning that failed.
+  those words once the row stands as it recalls a message: the row's vector made first, from the persons and in
+  the room the row is about, its item and repository named where the words hold their keys, ending, using and
+  counting nothing. It answers whether the row came up, at what place, and whether by a score near the floor or
+  under it. The row's vector is waited for as an ask's words are and the recall within `recall_ms`; a probe that
+  fails, or that a named embedding model gave no vector, is answered as failed beside the row written, never as
+  a learning that failed.
 - **A memory is written in English,** whatever language the room speaks; a short quotation in the original
   words stands only where the exact wording matters.
 - **Who writes is recorded** on the version as `actorName`: the agent's session, the tool it used, or the
@@ -561,6 +564,10 @@ The brain answers a block and a list of what it chose.
   importance and its age, and what past asks like this one needed or had no need of; one set of weights holds
   where the reranker answered and another where it did not. Rows go in the order of the score, those at
   `recall_floor` or above and at most `recall_rows`, with no groups, cliff or selection for difference.
+- **The owner's own word reaches a message from under the floor.** Where a message's ask of the brain's own
+  agent leaves places of `recall_rows` free, up to `owner_rows` rows labelled `source` `owner` and scoring
+  `owner_floor` or above follow the chosen ones. They take only the room the bounds leave and never wait as
+  left over, so they move no other row.
 - **Past asks set how strong a row is for the words.** The vectors of each brain's `asks_kept` newest asks that
   were read are held in the process, those of the current model. An ask is as like a past one as the two most
   like pieces of their words. A row's need is how far past `past_floor` the most like past ask that needed it is
@@ -712,7 +719,7 @@ The brain answers a block and a list of what it chose.
   reports no consolidation due. At the deadline the recall's own answer is sent where it is ready, else the short
   one, else an empty block; once another has left, the recall rolls back what it had not committed, so no mark,
   use or waiting row is taken by an answer no one was given. A refused ask and a failing database are answered as
-  failures. A probe and an explained ask are waited for as long as they take.
+  failures. An explained ask is waited for as long as it takes.
 - **A failing reranker is paused** after 3 failed asks in a row, a failure counting only where the reranker
   refused it or left it unanswered for its `timeout_ms`, not where the recall's time cut it short, and where its
   ask was sent

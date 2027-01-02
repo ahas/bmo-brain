@@ -5,11 +5,11 @@
 use std::sync::atomic::Ordering;
 
 use crate::support;
-use crate::vectors::Gateway;
+use crate::vectors::{Gateway, asked_in_korean};
 
 use bmo_brain_client::{
-  Consolidated, Learned, Learning, Memory, MemoryStatus, NewMemory, RecallAsk, Rules, SimilarAsk, Source,
-  SubjectKey, UnconsolidatedQuery,
+  Consolidated, Learned, Learning, Memory, MemoryStatus, Moment, NewMemory, RecallAsk, Rules, SimilarAsk,
+  Source, SubjectKey, UnconsolidatedQuery,
 };
 use sqlx::{Connection, PgConnection};
 use support::{Served, brain_of, labels, refused, subject};
@@ -396,6 +396,8 @@ async fn a_learning_probes_for_its_row_and_marks_it_for_its_session() {
     concepts: vec!["live check".to_owned()],
     session_key: Some("run-a".to_owned()),
     probe: Some(probe.to_owned()),
+    // Bound to nobody: a person's row comes up on whatever that person says.
+    subjects: vec![],
     ..learning("tip", text, Source::Own)
   };
   let missed = client.learn(brain, &probed("Water the beans.", "what is for dinner")).await.unwrap();
@@ -419,6 +421,58 @@ async fn a_learning_probes_for_its_row_and_marks_it_for_its_session() {
   assert!(client.recall(brain, &step("run-a")).await.unwrap().chosen.is_empty());
   let other = client.recall(brain, &step("run-b")).await.unwrap();
   assert!(other.chosen.iter().any(|choice| choice.memory_id == written), "{}", other.block);
+}
+
+#[tokio::test]
+async fn a_probe_answers_by_meaning_as_a_message_would() {
+  let gateway = Gateway::new().await;
+  let rules = Rules {
+    recall_ms: 60_000,
+    ..Rules::default()
+  };
+  let served = Served::embedding_by(gateway.config("stand-in"), rules).await;
+  let client = &served.client;
+  let brain = brain_of(client).await;
+  let probed = |body: Learning| async move {
+    let learned = client.learn(brain, &body).await.unwrap();
+    (learned.written.unwrap().id, learned.probe.unwrap())
+  };
+
+  // Another language, no word shared: nothing but the vector made for the probe finds the row.
+  let (row, probe) = probed(Learning {
+    probe: Some(asked_in_korean().to_owned()),
+    ..learning("tip", "When asked, answer plainly.", Source::Own)
+  })
+  .await;
+  assert!(probe.found && probe.error.is_none(), "{probe:?}");
+  assert_eq!(client.memory(brain, row).await.unwrap().use_count, 0);
+  let message = RecallAsk {
+    words: asked_in_korean().to_owned(),
+    moment: Some(Moment::Message),
+    record: Some(false),
+    ..Default::default()
+  };
+  let real = client.recall(brain, &message).await.unwrap();
+  assert_eq!(real.chosen.iter().position(|c| c.memory_id == row).map(|at| at as i64 + 1), probe.rank);
+
+  // A rule of a person is handed by another road than the search, which the probe takes too.
+  let (_, probe) = probed(Learning {
+    subjects: vec![subject("person", "p1")],
+    probe: Some("dinner".to_owned()),
+    ..learning("rule", "Keep the shed locked.", Source::Own)
+  })
+  .await;
+  assert!(probe.found, "{probe:?}");
+
+  gateway.gate.down.store(true, Ordering::SeqCst);
+  let (row, probe) = probed(Learning {
+    probe: Some("beans".to_owned()),
+    ..learning("tip", "Water the beans.", Source::Own)
+  })
+  .await;
+  assert!(!probe.found, "{probe:?}");
+  assert!(probe.error.as_deref().is_some_and(|why| why.contains("vector")), "{probe:?}");
+  assert_eq!(client.memory(brain, row).await.unwrap().text, "Water the beans.");
 }
 
 #[tokio::test]

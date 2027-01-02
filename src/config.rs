@@ -134,6 +134,10 @@ impl Config {
       ));
     }
 
+    if rules.owner_rows < 0 {
+      return Err(format!("{}: rules.owner_rows is at least 0.", path.display()));
+    }
+
     if !(rules.reads_at_once >= 1
       && rules.reads_waiting >= 0
       && rules.read_keep_ms >= 0

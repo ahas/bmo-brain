@@ -3,11 +3,12 @@
 //! reading leaves no trace in the brain read.
 
 use crate::support;
+use crate::vectors::Gateway;
 
 use bmo_brain_client::{
   BrainClient, Declaration, DeclaredMemory, Fold, MemoriesQuery, MemoryMove, MemoryStatus, MissesQuery,
-  NewBrain, NewMemory, Recall, RecallAsk, Rules, SharedRecallAsk, SharedRoomQuery, SharedSimilarAsk,
-  SimilarAsk, SubjectKey,
+  Moment, NewBrain, NewMemory, Recall, RecallAsk, Rules, SharedRecallAsk, SharedRoomQuery,
+  SharedSimilarAsk, SimilarAsk, SubjectKey,
 };
 use support::{Served, labels, refused};
 
@@ -338,4 +339,33 @@ async fn a_partners_row_that_never_arrived_is_taken_back_by_the_own_ask_and_shar
   assert!(client.recall(reader, &own).await.unwrap().chosen.is_empty());
   asked.ask.words = "weather".to_owned();
   assert_eq!(chosen(&client.shared_recall(brain, &asked).await.unwrap()), [row]);
+}
+
+#[tokio::test]
+async fn the_owners_row_under_the_floor_comes_to_its_own_brain_alone() {
+  let gateway = Gateway::new().await;
+  // No row passes the floor, so whatever comes took the owner's place.
+  let rules = Rules {
+    recall_floor: 1_000.0,
+    owner_floor: -1_000.0,
+    recall_ms: 60_000,
+    ..Rules::default()
+  };
+  let served = Served::embedding_by(gateway.config("stand-in"), rules).await;
+  let client = &served.client;
+  let brain = brain_of(client, "agent-a").await;
+  let other = brain_of(client, "agent-b").await;
+  let sold = memory("note", "The kiln is for sale.", &[], &[("source", "owner")]);
+  let row = added(client, brain, sold).await;
+  served.store.embed_backlog().await.unwrap();
+  let mut asked = turn(other, None, "kiln sale", None);
+  asked.ask.moment = Some(Moment::Message);
+
+  assert!(client.shared_recall(brain, &asked).await.unwrap().chosen.is_empty());
+  let own = RecallAsk {
+    record: Some(false),
+    ..asked.ask.clone()
+  };
+  assert_eq!(chosen(&client.recall(brain, &own).await.unwrap()), [row]);
+  assert!(client.recall(other, &own).await.unwrap().chosen.is_empty());
 }

@@ -2,7 +2,9 @@
 //! rows the reranker is given, the floor and the most rows, and the budget the searched part has of its own.
 
 use bmo_brain::store::score::{Signals, score};
-use bmo_brain_client::{BrainClient, NewMemory, NewNode, Recall, RecallAsk, RecallPart, Rules, SubjectKey};
+use bmo_brain_client::{
+  BrainClient, Moment, NewMemory, NewNode, Recall, RecallAsk, RecallPart, Rules, SubjectKey,
+};
 
 use crate::support::{Reranking, Served, brain_of, subject};
 use crate::vectors::Gateway;
@@ -300,4 +302,126 @@ async fn the_found_rows_have_the_whole_budget_past_rules_that_spent_it() {
   assert!(tokens(true) > 60, "{:?}", recall.chosen);
   // More than the third the searched part had of a spent budget, and no more than the budget.
   assert!(tokens(false) > 20 && tokens(false) <= 60, "{:?}", recall.chosen);
+}
+
+async fn owned(client: &BrainClient, brain: i64, text: &str) -> i64 {
+  let mut row = memory("fact", text, &[]);
+  row.labels.insert("source".to_owned(), "owner".to_owned());
+  client.memory_add(brain, &row).await.unwrap().id
+}
+
+fn message(words: &str) -> RecallAsk {
+  RecallAsk {
+    moment: Some(Moment::Message),
+    ..turn(words)
+  }
+}
+
+/// A served brain whose floor and floor for the owner's rows are these.
+async fn floored(gateway: &Gateway, recall_floor: f64, owner_floor: f64, owner_rows: i64) -> (Served, i64) {
+  let rules = Rules {
+    recall_floor,
+    owner_floor,
+    owner_rows,
+    ..rules()
+  };
+  let served = Served::embedding_by(gateway.config("stand-in"), rules).await;
+  let brain = brain_of(&served.client).await;
+  (served, brain)
+}
+
+#[tokio::test]
+async fn a_message_takes_one_of_the_owners_rows_from_under_the_floor() {
+  let gateway = Gateway::new().await;
+  let (served, brain) = floored(&gateway, 1_000.0, -1_000.0, 1).await;
+  let other = added(&served.client, brain, &["The kiln shed key."]).await[0];
+  let first = owned(&served.client, brain, "The kiln shed key.").await;
+  owned(&served.client, brain, "The kiln shed key hangs by the door.").await;
+
+  let recall = recalled(&served, brain, &message("kiln shed key")).await;
+  assert_eq!(chosen(&recall), [first], "{other}: {}", recall.block);
+  let step = RecallAsk {
+    moment: Some(Moment::Step),
+    ..turn("kiln shed key")
+  };
+  for ask in [step, turn("kiln shed key")] {
+    assert!(recalled(&served, brain, &ask).await.chosen.is_empty());
+  }
+
+  // Under its own floor too, the owner's row stays out.
+  let (served, brain) = floored(&gateway, 1_000.0, 999.0, 1).await;
+  owned(&served.client, brain, "The kiln shed key.").await;
+  assert!(recalled(&served, brain, &message("kiln shed key")).await.chosen.is_empty());
+}
+
+#[tokio::test]
+async fn the_owners_row_is_added_behind_what_was_chosen_and_moves_none_of_it() {
+  let gateway = Gateway::new().await;
+  let filled = async |served: &Served, brain: i64| {
+    added(&served.client, brain, &["Kiln shed key.", "Kiln shed key, spare."]).await;
+    owned(&served.client, brain, "The door of the garden by the fence.").await
+  };
+  // The floor falls between the two rows that say the words and the owner's, by their own scores.
+  let (served, brain) = floored(&gateway, -1_000.0, -1_000.0, 0).await;
+  let last = filled(&served, brain).await;
+  let scores = recalled(&served, brain, &message("kiln shed key")).await.chosen;
+  assert_eq!(scores.last().unwrap().memory_id, last, "{scores:?}");
+  let floor = (scores[1].score + scores[2].score) / 2.0;
+
+  let mut without = Vec::new();
+  for owner_rows in [0, 1] {
+    let (served, brain) = floored(&gateway, floor, -1_000.0, owner_rows).await;
+    let owner = filled(&served, brain).await;
+    let whole = recalled(&served, brain, &message("kiln shed key")).await;
+    // Room for the first row alone, then for the first two, the owner's line never in their place.
+    let mut packed = Vec::new();
+    for lines in [1, 2] {
+      let head: Vec<&str> = whole.block.lines().take(lines).collect();
+      let tight = RecallAsk {
+        max_chars: Some(head.join("\n").encode_utf16().count() as i64),
+        ..message("kiln shed key")
+      };
+      packed.push(chosen(&recalled(&served, brain, &tight).await));
+    }
+    if owner_rows == 0 {
+      without = vec![chosen(&whole), packed[0].clone(), packed[1].clone()];
+      assert_eq!(without[0].len(), 2, "{}", whole.block);
+    } else {
+      assert_eq!(chosen(&whole), [without[0].clone(), vec![owner]].concat(), "{}", whole.block);
+      assert_eq!(packed, without[1..]);
+    }
+  }
+
+  // With every place taken nothing is added.
+  let rules = Rules {
+    recall_rows: 2,
+    owner_floor: -1_000.0,
+    recall_floor: floor,
+    ..rules()
+  };
+  let served = Served::embedding_by(gateway.config("stand-in"), rules).await;
+  let brain = brain_of(&served.client).await;
+  let owner = filled(&served, brain).await;
+  let full = recalled(&served, brain, &message("kiln shed key")).await;
+  assert_eq!(full.chosen.len(), 2);
+  assert!(!chosen(&full).contains(&owner));
+}
+
+#[tokio::test]
+async fn an_added_row_the_bound_left_out_waits_for_no_later_ask() {
+  let gateway = Gateway::new().await;
+  let (served, brain) = floored(&gateway, 1_000.0, -1_000.0, 1).await;
+  owned(&served.client, brain, "The kiln shed key hangs by the door of the garden.").await;
+  let bounded = |moment, max_chars| RecallAsk {
+    moment: Some(moment),
+    max_chars: Some(max_chars),
+    session_key: Some("run-a".to_owned()),
+    words: "kiln shed key".to_owned(),
+    ..RecallAsk::default()
+  };
+
+  let tight = recalled(&served, brain, &bounded(Moment::Message, 20)).await;
+  assert!(tight.chosen.is_empty() && !tight.more, "{}", tight.block);
+  let next = recalled(&served, brain, &bounded(Moment::Step, 4_000)).await;
+  assert!(next.chosen.is_empty(), "{}", next.block);
 }

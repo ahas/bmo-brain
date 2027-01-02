@@ -145,9 +145,10 @@ approving a proposal with `bmo/brain_move` to `active` still work.
   `situations` for the frame, the person, the `{"type": "item", "key": "<number>"}` or
   `{"type": "repository", "key": "<name>"}` among its `subjects`, and `matters` or `concepts` for what else it
   is about.
-- Give a `probe`, the words the later turn would say (a notice, an item number, a tool, an error phrase). Where
-  the answer's `probe.found` is false with no `probe.error`, rewrite the row with `strengthens` set to its id,
-  the same subjects, and nodes the probe matches.
+- Give a `probe`, the words the later turn would say (a notice, an item number, a tool, an error phrase). It is
+  asked as a message of the persons and the room the row is about. Where the answer's `probe.found` is false
+  with no `probe.error`, or `probe.fades` is true, rewrite the row with `strengthens` set to its id, the same
+  subjects, its text nearer what that turn will say, and nodes the probe matches.
 - A concept near a matter that stands is refused as a near node: name that matter under `matters` by its `id`,
   or give yours there with `"new": true`.
 - A promise, a check you owe, a follow-up and a state of work under way are types `promise`, `check`, `followup`,
